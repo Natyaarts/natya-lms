@@ -43,6 +43,8 @@ import MonthCalendar from "@/components/live-classes/MonthCalendar";
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
+import BatchGroupList from "@/components/admin/BatchGroupList";
+import { groupBatchesByCourse } from "@/lib/batchGroups";
 
 // Phase 2: full scheduling/management UI for Admin, Teacher and Mentor --
 // the backend (LiveClassViewSet/LiveBatchViewSet) already scopes data and
@@ -707,11 +709,20 @@ export default function LiveClassesPage() {
     });
   }, [safeBatches, batchSearch, batchMentorFilter, batchInstructorFilter, batchTypeFilter]);
 
-  const batchesTotalPages = Math.max(1, Math.ceil(filteredBatches.length / batchesPageSize));
+  // One row per course (display only -- batches are never merged): the filtered
+  // batches grouped by course, and the pages count courses.
+  const batchGroups = useMemo(() => groupBatchesByCourse(filteredBatches), [filteredBatches]);
+  // Batches per course before search/filters (rows say when filters hide some of them).
+  const totalBatchesByCourse = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const b of Array.isArray(batches) ? batches : []) if (b) counts.set(b.course, (counts.get(b.course) || 0) + 1);
+    return counts;
+  }, [batches]);
+  const batchesTotalPages = Math.max(1, Math.ceil(batchGroups.length / batchesPageSize));
   const safeBatchesPage = Math.min(batchesPage, batchesTotalPages);
-  const paginatedBatches = useMemo(
-    () => filteredBatches.slice((safeBatchesPage - 1) * batchesPageSize, safeBatchesPage * batchesPageSize),
-    [filteredBatches, safeBatchesPage, batchesPageSize]
+  const paginatedBatchGroups = useMemo(
+    () => batchGroups.slice((safeBatchesPage - 1) * batchesPageSize, safeBatchesPage * batchesPageSize),
+    [batchGroups, safeBatchesPage, batchesPageSize]
   );
 
   const safeClasses = Array.isArray(classes) ? classes : [];
@@ -1770,7 +1781,7 @@ export default function LiveClassesPage() {
     </>
   );
 
-  const renderBatchActions = (b: (typeof paginatedBatches)[number]) => (
+  const renderBatchActions = (b: any) => (
     <>
                         <div className="flex items-center justify-end gap-2 flex-wrap">
                           <button
@@ -2032,106 +2043,17 @@ export default function LiveClassesPage() {
                 </div>
               ) : (
               <>
-              {/* Card layout below xl: every field and action stays visible without sideways scrolling. */}
-              <div className="xl:hidden divide-y divide-white/[0.06]">
-                {paginatedBatches.map((b) => (
-                  <div key={b.id} className="p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setDetailsBatch(b)}
-                        className="text-left font-bold text-sm text-white hover:text-[#facc15] hover:underline underline-offset-2 transition-colors min-w-0 break-words"
-                        title="View batch details and enrolled students"
-                      >
-                        {b.course_title || `Course #${b.course}`}
-                      </button>
-                      <span className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold ${b.batch_type === 'ONE_TO_ONE' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'}`}>
-                        {b.batch_type === 'ONE_TO_ONE' ? '1-on-1' : 'Group'}
-                      </span>
-                    </div>
-                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                      <div className="min-w-0">
-                        <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Instructor</dt>
-                        <dd className="text-zinc-300 break-words">{b.instructor_name || b.instructor_username || "Unassigned"}</dd>
-                      </div>
-                      <div className="min-w-0">
-                        <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Assigned Mentor</dt>
-                        <dd className="break-words">
-                          {b.mentor_name || b.mentor_username ? (
-                            <span className="text-[#facc15] font-medium">{b.mentor_name || b.mentor_username}</span>
-                          ) : (
-                            <span className="text-zinc-500 italic">None assigned</span>
-                          )}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Students Enrolled</dt>
-                        <dd>
-                          <span className="font-semibold text-white">{b.student_count || 0}</span>
-                          {b.max_participants ? <span className="text-zinc-500"> / {b.max_participants} max</span> : <span className="text-zinc-500"> enrolled</span>}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Created</dt>
-                        <dd className="text-zinc-400">{new Date(b.created_at).toLocaleDateString()}</dd>
-                      </div>
-                    </dl>
-                    <div className="[&>div]:justify-start">{renderBatchActions(b)}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="hidden xl:block overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-[#141419] border-b border-white/[0.08] text-zinc-400 uppercase tracking-wider text-[11px]">
-                    <th className="p-4 font-semibold">Course</th>
-                    <th className="p-4 font-semibold">Batch Type</th>
-                    <th className="p-4 font-semibold">Instructor</th>
-                    <th className="p-4 font-semibold">Assigned Mentor</th>
-                    <th className="p-4 font-semibold">Students Enrolled</th>
-                    <th className="p-4 font-semibold">Created Date</th>
-                    <th className="p-4 font-semibold text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06] text-zinc-300">
-                  {paginatedBatches.map((b: any) => (
-                    <tr key={b.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="p-4 text-white font-bold">
-                        <button
-                          type="button"
-                          onClick={() => setDetailsBatch(b)}
-                          className="text-left font-bold text-white hover:text-[#facc15] hover:underline underline-offset-2 transition-colors"
-                          title="View batch details and enrolled students"
-                        >
-                          {b.course_title || `Course #${b.course}`}
-                        </button>
-                      </td>
-                      <td className="p-4">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${b.batch_type === 'ONE_TO_ONE' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'}`}>
-                          {b.batch_type === 'ONE_TO_ONE' ? '1-on-1' : 'Group'}
-                        </span>
-                      </td>
-                      <td className="p-4 text-zinc-300">{b.instructor_name || b.instructor_username || "Unassigned"}</td>
-                      <td className="p-4 text-zinc-300">
-                        {b.mentor_name || b.mentor_username ? (
-                          <span className="text-[#facc15] font-medium">{b.mentor_name || b.mentor_username}</span>
-                        ) : (
-                          <span className="text-zinc-500 italic">None assigned</span>
-                        )}
-                      </td>
-                      <td className="p-4">
-                        <span className="font-semibold text-white">{b.student_count || 0}</span>
-                        {b.max_participants ? <span className="text-zinc-500"> / {b.max_participants} max</span> : <span className="text-zinc-500"> enrolled</span>}
-                      </td>
-                      <td className="p-4 text-zinc-400">{new Date(b.created_at).toLocaleDateString()}</td>
-                      <td className="p-4">
-                        {renderBatchActions(b)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+              {/* One row per course; "View classes" lists its batches (with their actions) and classes. */}
+              <BatchGroupList
+                groups={paginatedBatchGroups}
+                fetcher={authedFetch}
+                refreshToken={batches}
+                totalBatchesByCourse={totalBatchesByCourse}
+                onOpenBatch={(b) => setDetailsBatch(b)}
+                renderBatchActions={renderBatchActions}
+                renderClassStatus={renderClassStatus}
+                renderClassActions={renderClassActions}
+              />
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-5 py-3.5 border-t border-white/10 bg-[#121216] text-xs text-zinc-400">
                 <div className="flex items-center gap-3 flex-wrap">
                   <span>
@@ -2141,12 +2063,13 @@ export default function LiveClassesPage() {
                     </span>{" "}
                     to{" "}
                     <span className="text-white font-semibold">
-                      {Math.min(safeBatchesPage * batchesPageSize, filteredBatches.length)}
+                      {Math.min(safeBatchesPage * batchesPageSize, batchGroups.length)}
                     </span>{" "}
-                    of <span className="text-white font-semibold">{filteredBatches.length}</span> batches
-                    {filteredBatches.length !== safeBatches.length && (
-                      <span className="text-zinc-500"> (filtered from {safeBatches.length})</span>
-                    )}
+                    of <span className="text-white font-semibold">{batchGroups.length}</span> {batchGroups.length === 1 ? "course" : "courses"}
+                    <span className="text-zinc-500">
+                      {" "}({filteredBatches.length} {filteredBatches.length === 1 ? "batch" : "batches"}
+                      {filteredBatches.length !== safeBatches.length ? `, filtered from ${safeBatches.length}` : ""})
+                    </span>
                   </span>
                   <div className="flex items-center gap-1.5">
                     <span className="text-zinc-500">Rows:</span>
