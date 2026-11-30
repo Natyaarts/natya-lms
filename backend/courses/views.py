@@ -259,6 +259,38 @@ class CourseViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(accessible_courses, many=True)
         return Response(serializer.data)
 
+    @action(detail=False, methods=['get'], url_path='paused', permission_classes=[permissions.IsAuthenticated])
+    def paused(self, request):
+        """
+        The courses whose access an admin has paused for the requesting user
+        (CourseAccessPause), so the website/app can show the "paused" message
+        instead of the course simply disappearing from My Learning.
+        """
+        from .models import CourseAccessPause
+        from .services.course_pause import PAUSED_CODE, PAUSED_MESSAGE
+        pauses = (
+            CourseAccessPause.objects.filter(student=request.user, resumed_at__isnull=True)
+            .select_related('course')
+            .order_by('course__title', 'id')
+        )
+        data = []
+        for p in pauses:
+            thumb = None
+            if p.course.thumbnail:
+                try:
+                    thumb = request.build_absolute_uri(p.course.thumbnail.url)
+                except Exception:
+                    thumb = None
+            data.append({
+                "course_id": p.course_id,
+                "course_title": p.course.title,
+                "thumbnail": thumb,
+                "paused_at": p.paused_at,
+                "message": PAUSED_MESSAGE,
+                "code": PAUSED_CODE,
+            })
+        return Response(data)
+
     @action(detail=True, methods=['get', 'post'], url_path='instructors')
     def instructors(self, request, pk=None):
         """
@@ -771,6 +803,9 @@ class VideoLessonViewSet(viewsets.ModelViewSet):
         from .services.access import user_has_course_access
         has_access = user_has_course_access(user, lesson.module.course)
         if not has_access and not user.is_superuser:
+            from .services.course_pause import is_course_paused, paused_response
+            if is_course_paused(user, lesson.module.course_id):
+                return paused_response()
             return Response({"detail": "You do not have access to this course's progress tracking."}, status=403)
 
         if request.method == 'GET':
@@ -877,6 +912,9 @@ class VideoLessonViewSet(viewsets.ModelViewSet):
         has_access = is_staff_or_super or is_instructor or user_has_course_access(user, course)
 
         if not has_access:
+            from .services.course_pause import is_course_paused, paused_response
+            if is_course_paused(user, course.id):
+                return paused_response()
             return Response(
                 {"detail": "You do not have access to this course's video playback."},
                 status=drf_status.HTTP_403_FORBIDDEN
@@ -1229,6 +1267,9 @@ class AssessmentViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
 
         course = assessment.module.course
         if not user_has_course_access(user, course) and not user.is_superuser:
+            from .services.course_pause import is_course_paused, paused_response
+            if is_course_paused(user, course.id):
+                return None, paused_response(key="error")
             return None, Response({"error": "You do not have access to this course."}, status=drf_status.HTTP_403_FORBIDDEN)
 
         return assessment, None
@@ -1750,6 +1791,11 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 Q(batch__students__student=user) |
                 Q(batch__isnull=True, course__enrollments__user=user)
             ).distinct().select_related(*related_fields).prefetch_related('attendance_records')
+            # Courses an admin has paused for this student: their classes are hidden.
+            from .services.course_pause import paused_course_ids
+            paused_ids = paused_course_ids(user)
+            if paused_ids:
+                queryset = queryset.exclude(course_id__in=paused_ids).exclude(batch__course_id__in=paused_ids)
 
         queryset = queryset.annotate(batch_student_count=Count('batch__students', distinct=True))
 
@@ -2988,8 +3034,19 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         Invoked when a student clicks 'Join Class' or 'Join Now'.
         Records their presence as PRESENT (or LATE) and records their joined_at timestamp.
         """
-        live_class = self.get_object()
         user = request.user
+        if not (user.is_superuser or user.is_staff):
+            # A student whose access to this class's course is paused is told so
+            # (their queryset hides the class, which would otherwise be a 404).
+            from .services.course_pause import paused_course_ids, paused_response
+            row = LiveClass.objects.filter(pk=pk).values(
+                'course_id', 'batch__course_id', 'instructor_id', 'batch__instructor_id',
+            ).first()
+            if row and user.id not in (row['instructor_id'], row['batch__instructor_id']):
+                class_courses = {row['course_id'], row['batch__course_id']} - {None}
+                if class_courses & paused_course_ids(user):
+                    return paused_response()
+        live_class = self.get_object()
 
         # If user is instructor or staff, allow joining without recording student attendance
         if user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user) or live_class.instructor == user:
@@ -3640,6 +3697,9 @@ class AssignmentViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
 
         course = assignment.module.course
         if not user_has_course_access(user, course) and not user.is_superuser:
+            from .services.course_pause import is_course_paused, paused_response
+            if is_course_paused(user, course.id):
+                return None, paused_response(key="error")
             return None, Response({"error": "You do not have access to this course."}, status=drf_status.HTTP_403_FORBIDDEN)
 
         return assignment, None

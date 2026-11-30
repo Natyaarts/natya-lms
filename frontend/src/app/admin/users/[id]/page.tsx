@@ -8,6 +8,7 @@ import StudentBillingSection from "@/components/admin/billing/StudentBillingSect
 import CountrySelect from "@/components/CountrySelect";
 import AssignCourseModal, { type CatalogStatus } from "@/components/admin/AssignCourseModal";
 import { DEFAULT_DIAL_CODE, joinPhone, splitPhone } from "@/lib/phone";
+import CourseAccessSwitch, { type CourseAccessState } from "@/components/admin/CourseAccessSwitch";
 
 export default function UserDetailPage() {
   const { id } = useParams();
@@ -19,6 +20,7 @@ export default function UserDetailPage() {
 
   // Courses and purchases lists
   const [courses, setCourses] = useState<any[]>([]);
+  const [coursesLoading, setCoursesLoading] = useState(true);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [teacherStudents, setTeacherStudents] = useState<any[]>([]);
 
@@ -89,8 +91,23 @@ export default function UserDetailPage() {
   };
 
   const fetchUserData = async () => {
+    // Profile, courses and purchases load at the same time (they used to load one
+    // after another); the profile shows as soon as it arrives, the course list
+    // shows its own loading state.
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    const coursesTask = fetch(`${apiBase}/api/users/admin-users/${id}/courses/`, { credentials: "include" })
+      .then(async (coursesRes) => {
+        if (coursesRes.ok) setCourses(await coursesRes.json());
+      })
+      .catch((err) => console.error("Failed to load courses", err))
+      .finally(() => setCoursesLoading(false));
+    const purchasesTask = fetch(`${apiBase}/api/users/admin-users/${id}/purchases/`, { credentials: "include" })
+      .then(async (purchasesRes) => {
+        if (purchasesRes.ok) setPurchases(await purchasesRes.json());
+      })
+      .catch((err) => console.error("Failed to load purchases", err));
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/users/admin-users/${id}/`, {
+      const res = await fetch(`${apiBase}/api/users/admin-users/${id}/`, {
         credentials: "include"
       });
       if (res.ok) {
@@ -121,20 +138,6 @@ export default function UserDetailPage() {
         }
       }
 
-      const coursesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/users/admin-users/${id}/courses/`, {
-        credentials: "include"
-      });
-      if (coursesRes.ok) {
-        setCourses(await coursesRes.json());
-      }
-
-      const purchasesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/users/admin-users/${id}/purchases/`, {
-        credentials: "include"
-      });
-      if (purchasesRes.ok) {
-        setPurchases(await purchasesRes.json());
-      }
-      
       // Mocking Interakt logs for reference
       setLogs([
         { id: 1, message: "Welcome to the platform! Here is your OTP: 123456", date: "2026-07-24T10:00:00Z" }
@@ -145,6 +148,7 @@ export default function UserDetailPage() {
     } finally {
       setLoading(false);
     }
+    await Promise.all([coursesTask, purchasesTask]);
   };
 
   useEffect(() => {
@@ -819,14 +823,27 @@ export default function UserDetailPage() {
               </button>
             </div>
             
-            {courses.length === 0 ? (
+            {coursesLoading && courses.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-16 text-zinc-500 border border-dashed border-white/5 rounded-2xl text-sm">
+                <div className="w-4 h-4 border-2 border-[#facc15] border-t-transparent rounded-full animate-spin" />
+                Loading courses…
+              </div>
+            ) : courses.length === 0 ? (
               <div className="text-center py-16 text-zinc-500 border border-dashed border-white/5 rounded-2xl text-sm">
                 No courses assigned to this user.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {courses.map(course => (
-                  <div key={course.course_id} className="flex justify-between items-center p-4 bg-white/5 border border-white/10 rounded-2xl hover:border-white/15 transition-all">
+                  <div
+                    key={course.course_id}
+                    data-testid={`course-card-${course.course_id}`}
+                    className={`flex justify-between items-center gap-3 p-4 border rounded-2xl transition-all ${
+                      course.access_paused
+                        ? "bg-amber-500/[0.06] border-amber-500/40"
+                        : "bg-white/5 border-white/10 hover:border-white/15"
+                    }`}
+                  >
                     <div className="flex gap-4 items-center">
                       <div className="w-16 h-12 rounded-xl overflow-hidden bg-black shrink-0 relative border border-white/5">
                         {course.thumbnail ? (
@@ -844,10 +861,33 @@ export default function UserDetailPage() {
                               {course.role}
                             </span>
                           )}
+                          {course.access_paused && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase tracking-wide">
+                              Access paused
+                            </span>
+                          )}
                         </div>
+                        {course.access_paused && (
+                          <p className="text-[11px] text-amber-200/80 mt-1">
+                            Since {course.paused_at ? new Date(course.paused_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"}
+                            {course.paused_by_name ? ` by ${course.paused_by_name}` : ""}
+                            {course.pause_reason ? ` · ${course.pause_reason}` : ""}
+                          </p>
+                        )}
                       </div>
                     </div>
-                    <div className="flex gap-3 items-center">
+                    <div className="flex gap-3 items-center shrink-0">
+                      {user.is_student && (
+                        <CourseAccessSwitch
+                          userId={user.id}
+                          courseId={course.course_id}
+                          courseTitle={course.title}
+                          state={course as CourseAccessState}
+                          onChanged={(next) =>
+                            setCourses((prev) => prev.map((c) => (c.course_id === course.course_id ? { ...c, ...next } : c)))
+                          }
+                        />
+                      )}
                       <button 
                         onClick={() => handleUnassignCourse(course.course_id, course.title)}
                         className="p-2 hover:bg-red-500/10 rounded-xl transition-colors text-red-500 hover:text-red-400 inline-flex items-center justify-center"

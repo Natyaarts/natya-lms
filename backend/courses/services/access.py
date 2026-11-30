@@ -107,6 +107,11 @@ def user_has_course_access(user, course):
     """
     if not user or not getattr(user, 'is_authenticated', False):
         return False
+    # An admin-set pause blocks this course whatever granted the access
+    # (courses/services/course_pause.py); nothing else is changed by it.
+    from courses.services.course_pause import is_course_paused
+    if is_course_paused(user, course.id):
+        return False
     if Enrollment.objects.filter(user=user, course=course).exists():
         try:
             from billing.services.access import student_has_billing_access
@@ -170,18 +175,23 @@ def accessible_course_ids_for_user(user):
         except Exception:
             pass
 
+    # Courses whose access an admin has paused for this user are left out,
+    # whatever granted them (courses/services/course_pause.py).
+    from courses.services.course_pause import paused_course_ids
+    paused_ids = paused_course_ids(user)
+
     plan_ids = list(
         Subscription.objects.filter(_valid_subscription_filter(), user=user).values_list('plan_id', flat=True)
     )
     if not plan_ids:
-        return enrolled_ids
+        return enrolled_ids - paused_ids
 
     subscription_course_ids = set(
         Course.objects.filter(
             subscription_plans__id__in=plan_ids, course_type=Course.CourseType.RECORDED,
         ).values_list('id', flat=True)
     )
-    return enrolled_ids | subscription_course_ids
+    return (enrolled_ids | subscription_course_ids) - paused_ids
 
 
 def instructor_course_ids_for_user(user):

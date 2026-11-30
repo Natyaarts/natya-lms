@@ -190,6 +190,47 @@ class Enrollment(models.Model):
     def __str__(self):
         return f"{self.user.username} enrolled in {self.course.title}"
 
+
+class CourseAccessPause(models.Model):
+    """
+    A temporary, admin-set pause of ONE student's access to ONE course.
+
+    While active (resumed_at is null) the student cannot open the course's
+    lessons, videos, assessments or assignments, does not see or join its live
+    classes or old recordings, and gets no live-class notifications for it
+    (see courses/services/course_pause.py). Nothing else is changed:
+    enrolments, batch places, purchases, attendance and Zoom records are never
+    touched, so resuming restores access exactly as it was. Rows are kept as
+    history (who paused / resumed, and when).
+    """
+    student = models.ForeignKey(User, related_name='course_access_pauses', on_delete=models.CASCADE)
+    course = models.ForeignKey(Course, related_name='access_pauses', on_delete=models.CASCADE)
+    reason = models.CharField(max_length=500, blank=True, default='')
+    paused_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    paused_at = models.DateTimeField(default=timezone.now)
+    resumed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    resumed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-paused_at', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student', 'course'],
+                condition=models.Q(resumed_at__isnull=True),
+                name='one_active_course_access_pause',
+            ),
+        ]
+        indexes = [models.Index(fields=['student', 'resumed_at'], name='course_pause_student_idx')]
+
+    @property
+    def is_active(self):
+        return self.resumed_at is None
+
+    def __str__(self):
+        state = "paused" if self.is_active else "resumed"
+        return f"{self.student_id} / course {self.course_id}: {state}"
+
+
 class TranslatedAudio(models.Model):
     """
     An alternate audio track for a lesson, in a language other than the

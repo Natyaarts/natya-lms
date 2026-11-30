@@ -4,6 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import client from '../api/client';
 import CourseCard from '../components/CourseCard';
 import EmptyState from '../components/EmptyState';
+import PausedCoursesNotice from '../components/PausedCoursesNotice';
+import { normalizePausedCourses, type PausedCourse } from '../utils/pausedCourses';
 import { colors, spacing, typography, headerLayout } from '../theme';
 
 // The definitive, complete list of everything the student is enrolled in --
@@ -12,13 +14,19 @@ import { colors, spacing, typography, headerLayout } from '../theme';
 // no mock data.
 export default function MyLearningScreen({ navigation }: any) {
   const [courses, setCourses] = useState<any[]>([]);
+  // Courses an admin has paused for this student: shown with a message, not hidden.
+  const [pausedCourses, setPausedCourses] = useState<PausedCourse[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchCourses = async () => {
     try {
-      const res = await client.get('courses/my_courses/');
+      const [res, paused] = await Promise.all([
+        client.get('courses/my_courses/'),
+        client.get('courses/paused/').catch(() => null),
+      ]);
       setCourses(res.data || []);
+      setPausedCourses(normalizePausedCourses(paused?.data));
     } catch (err) {
       console.error(err);
     } finally {
@@ -71,8 +79,9 @@ export default function MyLearningScreen({ navigation }: any) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
         contentContainerStyle={styles.listContainer}
         showsVerticalScrollIndicator={false}
+        ListHeaderComponent={<PausedCoursesNotice courses={pausedCourses} />}
         ListEmptyComponent={
-          <EmptyState
+          pausedCourses.length > 0 ? null : <EmptyState
             icon="book-open"
             title="No courses yet"
             message="You haven't enrolled in any masterclasses yet. Explore the catalog to start learning."

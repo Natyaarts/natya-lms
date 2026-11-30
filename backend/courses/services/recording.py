@@ -716,7 +716,9 @@ class ZoomRecordingService:
                 from notifications.services import NotificationService
                 from notifications.models import NotificationType
                 if live_class.batch:
-                    for lbs in live_class.batch.students.filter(student__is_active=True).select_related('student'):
+                    from courses.services.course_pause import live_class_course_id, paused_student_ids
+                    paused_ids = paused_student_ids(live_class_course_id(live_class))
+                    for lbs in live_class.batch.students.filter(student__is_active=True).exclude(student_id__in=paused_ids).select_related('student'):
                         try:
                             NotificationService.create_notification(
                                 recipient=lbs.student,

@@ -157,9 +157,14 @@ def send_class_reminder(self, class_id, expected_start_timestamp, reminder_type=
         batch=live_class.batch,
         student__is_active=True
     ).select_related('student')
+    # Students whose access to this course is paused get no reminders.
+    from courses.services.course_pause import live_class_course_id, paused_student_ids
+    paused_ids = paused_student_ids(live_class_course_id(live_class))
 
     for lbs in students:
         student = lbs.student
+        if student.id in paused_ids:
+            continue
         try:
             NotificationService.create_notification(
                 recipient=student,
@@ -584,6 +589,9 @@ def process_zoom_recording_completed(self, webhook_event_id):
                 for enr in live_class.course.enrollments.select_related('user'):
                     if enr.user:
                         recipients.add(enr.user)
+            # Students whose access to this course is paused are not notified.
+            from courses.services.course_pause import without_paused_students
+            recipients = without_paused_students(recipients, live_class)
 
             for student in recipients:
                 NotificationService.create_notification(

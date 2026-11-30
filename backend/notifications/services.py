@@ -273,20 +273,21 @@ class LiveClassNotificationService:
     @staticmethod
     def _get_assigned_students(live_class):
         from courses.models import LiveBatchStudent, Enrollment
+        from courses.services.course_pause import without_paused_students
         if live_class.batch_id:
-            return [
+            return without_paused_students([
                 lbs.student for lbs in LiveBatchStudent.objects.filter(
                     batch=live_class.batch,
                     student__is_active=True
                 ).select_related('student')
-            ]
+            ], live_class)
         if live_class.course_id:
-            return [
+            return without_paused_students([
                 enr.user for enr in Enrollment.objects.filter(
                     course=live_class.course,
                     user__is_active=True,
                 ).select_related('user')
-            ]
+            ], live_class)
         return []
 
     @staticmethod

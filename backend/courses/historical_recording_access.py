@@ -59,6 +59,11 @@ def visible_sessions(user):
     confirmed = _confirmed_class_mappings()
     as_student = Exists(confirmed.filter(batch__students__student_id=user.pk))
     condition = Q(as_student)
+    # Courses an admin has paused for this student are not visible to them as a student.
+    from courses.services.course_pause import paused_course_ids
+    paused_ids = paused_course_ids(user)
+    if paused_ids:
+        condition &= ~Q(course_id__in=paused_ids)
 
     if user.pk not in PROTECTED_USER_IDS and (
         getattr(user, "is_teacher", False) or getattr(user, "is_mentor", False)

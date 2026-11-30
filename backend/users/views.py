@@ -753,6 +753,19 @@ from .permissions import IsSuperAdminOrAdmin
 
 from rest_framework.pagination import PageNumberPagination
 
+def _course_pause_state(pause):
+    """The admin course card's "Access" switch fields for an active CourseAccessPause (or None)."""
+    if pause is None:
+        return {"access_paused": False, "paused_at": None, "paused_by_name": "", "pause_reason": ""}
+    by = pause.paused_by
+    return {
+        "access_paused": True,
+        "paused_at": pause.paused_at,
+        "paused_by_name": ((by.get_full_name() or by.username) if by else ""),
+        "pause_reason": pause.reason or "",
+    }
+
+
 class AdminUserPagination(PageNumberPagination):
     page_size = 50
     page_size_query_param = 'page_size'
@@ -895,7 +908,69 @@ class AdminUserViewSet(viewsets.ModelViewSet):
                 })
             
         unique_courses = { c['course_id']: c for c in data }.values()
-        return Response(list(unique_courses))
+
+        # Admin "Access" switch state per course (CourseAccessPause).
+        from courses.models import CourseAccessPause
+        active_pauses = {
+            p.course_id: p for p in CourseAccessPause.objects.filter(
+                student=user, resumed_at__isnull=True,
+            ).select_related('paused_by')
+        }
+        result = []
+        for c in unique_courses:
+            result.append({**c, **_course_pause_state(active_pauses.get(c['course_id']))})
+        return Response(result)
+
+    @action(detail=True, methods=['post'], url_path='course-access')
+    def course_access(self, request, pk=None):
+        """
+        Pause or resume this user's access to one course (the admin "Access"
+        switch). Body: {"course_id": <id>, "paused": true|false, "reason": "..."}.
+        Pausing records a CourseAccessPause; resuming closes it. Enrolments,
+        batch places, purchases, attendance and Zoom records are never changed,
+        so resuming restores access exactly as before. Both are idempotent and
+        written to the admin audit log.
+        """
+        user = self.get_object()
+        from courses.models import Course, CourseAccessPause
+        from .models import AdminAuditLog
+
+        course_id = request.data.get('course_id')
+        paused = request.data.get('paused')
+        if not course_id or not isinstance(paused, bool):
+            return Response({"error": "course_id and paused (true/false) are required."}, status=status.HTTP_400_BAD_REQUEST)
+        course = get_object_or_404(Course, id=course_id)
+        reason = str(request.data.get('reason') or '').strip()[:500]
+
+        with transaction.atomic():
+            active = (
+                CourseAccessPause.objects.select_for_update()
+                .filter(student=user, course=course, resumed_at__isnull=True)
+                .first()
+            )
+            if paused and not active:
+                active = CourseAccessPause.objects.create(
+                    student=user, course=course, reason=reason, paused_by=request.user,
+                )
+                AdminAuditLog.record(
+                    actor=request.user, action='COURSE_ACCESS_PAUSED', target_type='User', target_id=str(user.id),
+                    description=f"Paused course #{course.id} access for user #{user.id}.",
+                    metadata={'course_id': course.id, 'pause_id': active.id, 'reason': reason},
+                )
+            elif not paused and active:
+                active.resumed_at = timezone.now()
+                active.resumed_by = request.user
+                active.save(update_fields=['resumed_at', 'resumed_by'])
+                AdminAuditLog.record(
+                    actor=request.user, action='COURSE_ACCESS_RESUMED', target_type='User', target_id=str(user.id),
+                    description=f"Resumed course #{course.id} access for user #{user.id}.",
+                    metadata={'course_id': course.id, 'pause_id': active.id},
+                )
+                active = None
+
+        if active is not None:
+            active = CourseAccessPause.objects.select_related('paused_by').get(pk=active.pk)
+        return Response({"course_id": course.id, **_course_pause_state(active)})
 
     @action(detail=True, methods=['get'])
     def purchases(self, request, pk=None):

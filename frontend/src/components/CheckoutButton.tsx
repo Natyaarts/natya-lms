@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Script from "next/script";
+import { fetchPausedCourses, PAUSED_MESSAGE } from "./PausedCoursesNotice";
 
 interface CheckoutButtonProps {
   courseId: number;
@@ -12,13 +13,19 @@ export default function CheckoutButton({ courseId, price }: CheckoutButtonProps)
   const [loading, setLoading] = useState(false);
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [checking, setChecking] = useState(true);
+  // An admin has paused this student's access to this course.
+  const [isPaused, setIsPaused] = useState(false);
   
   useEffect(() => {
     const checkEnrollment = async () => {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/courses/my_courses/`, {
-          credentials: "include"
-        });
+        const [res, paused] = await Promise.all([
+          fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/courses/my_courses/`, {
+            credentials: "include"
+          }),
+          fetchPausedCourses(),
+        ]);
+        setIsPaused(paused.some((p) => p.course_id === courseId));
         if (res.ok) {
           const courses = await res.json();
           setIsEnrolled(courses.some((c: any) => c.id === courseId));
@@ -150,6 +157,17 @@ export default function CheckoutButton({ courseId, price }: CheckoutButtonProps)
     return (
       <div className="w-full mt-8 py-4 bg-zinc-800 rounded-2xl animate-pulse text-transparent">
         Loading...
+      </div>
+    );
+  }
+
+  if (isPaused) {
+    return (
+      <div
+        role="status"
+        className="w-full mt-8 py-4 px-5 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-200 text-center font-semibold"
+      >
+        {PAUSED_MESSAGE}
       </div>
     );
   }

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { MessageSquare } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import PausedCoursesNotice from "@/components/PausedCoursesNotice";
 
 export default function Dashboard() {
   const { user, loading: authLoading } = useAuth();
@@ -89,6 +90,9 @@ export default function Dashboard() {
                   <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-white/5">{courses.length}</span>
                 )}
               </h2>
+
+              {/* Courses an admin has paused for this student: shown with a message, not hidden. */}
+              <PausedCoursesNotice className="mb-6" />
 
               {loading ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
