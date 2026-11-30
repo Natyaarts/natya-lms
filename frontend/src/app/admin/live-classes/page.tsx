@@ -2043,7 +2043,7 @@ export default function LiveClassesPage() {
                 </div>
               ) : (
               <>
-              {/* One row per course; "View classes" lists its batches (with their actions) and classes. */}
+              {/* Course headings, each with its batches as independent rows; a batch's own students and classes open under it. */}
               <BatchGroupList
                 groups={paginatedBatchGroups}
                 fetcher={authedFetch}

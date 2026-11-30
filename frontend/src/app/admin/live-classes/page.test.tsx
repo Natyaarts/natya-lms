@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import LiveClassesPage from "./page";
 
-// Synthetic data only.
+// Synthetic data only. Course 7 has three separate batches; course 9 has one.
 const BATCHES = [
   { id: 40, course: 7, course_title: "G 76 BNJ", instructor: 5, instructor_name: "Teacher A", batch_type: "GROUP", student_count: 0, created_at: "2026-11-20T05:00:00Z" },
   { id: 33, course: 9, course_title: "CMJ Unit 2", instructor: 6, instructor_name: "Teacher B", batch_type: "ONE_TO_ONE", student_count: 1, created_at: "2026-11-10T05:00:00Z" },
   { id: 21, course: 7, course_title: "G 76 BNJ", instructor: 5, instructor_name: "Teacher A", mentor_name: "Mentor M", batch_type: "GROUP", student_count: 24, created_at: "2026-11-01T05:00:00Z" },
+  { id: 12, course: 7, course_title: "G 76 BNJ", instructor: 7, instructor_name: "Teacher C", batch_type: "GROUP", student_count: 1, created_at: "2026-10-01T05:00:00Z" },
 ];
 const lc = (id: number, batch: number, start: string, status = "SCHEDULED") => ({
   id, batch, title: `Adavu ${id}`, scheduled_start: start, duration_minutes: 60, status,
@@ -17,9 +18,19 @@ const BY_BATCH: Record<string, unknown[]> = {
   "21": [UPCOMING[0], lc(201, 21, "2026-10-01T12:30:00Z", "COMPLETED")],
   "40": [UPCOMING[1]],
   "33": [],
+  "12": [],
+};
+const STUDENTS: Record<string, unknown[]> = {
+  "21": [
+    { id: 1, student: 901, student_name: "Anu K", student_username: "anu", student_phone: "+910000000901", created_at: "2026-11-02T05:00:00Z" },
+    { id: 2, student: 902, student_name: "Bala R", student_username: "bala", student_phone: "+910000000902", created_at: "2026-11-02T05:00:00Z" },
+  ],
+  "12": [{ id: 3, student: 903, student_name: "Chitra S", student_username: "chitra", created_at: "2026-10-02T05:00:00Z" }],
+  "40": [],
+  "33": [{ id: 4, student: 904, student_name: "Devi P", student_username: "devi", created_at: "2026-11-11T05:00:00Z" }],
 };
 
-describe("Admin Live Classes: Batches tab grouped by course", () => {
+describe("Admin Live Classes: Batches tab (course headings, independent batch rows)", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   const json = (body: unknown, status = 200) =>
@@ -29,9 +40,12 @@ describe("Admin Live Classes: Batches tab grouped by course", () => {
     fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(String(input));
       const path = url.pathname;
+      const method = init?.method || "GET";
       if (path === "/api/auth/user/") return json({ id: 1, username: "admin", is_superuser: true, is_staff: true });
-      if (path === "/api/courses/live-batches/" && (!init?.method || init.method === "GET")) return json(BATCHES);
-      if (path.startsWith("/api/courses/live-batches/") && init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (path === "/api/courses/live-batches/" && method === "GET") return json(BATCHES);
+      const students = path.match(/^\/api\/courses\/live-batches\/(\d+)\/students\/$/);
+      if (students && method === "GET") return json(STUDENTS[students[1]] || []);
+      if (path.startsWith("/api/courses/live-batches/") && method === "DELETE") return new Response(null, { status: 204 });
       if (path === "/api/courses/live-classes/upcoming/") return json({ count: UPCOMING.length, next: null, results: UPCOMING });
       if (path === "/api/courses/live-classes/") {
         const rows = BY_BATCH[url.searchParams.get("batch") || ""] || [];
@@ -49,22 +63,25 @@ describe("Admin Live Classes: Batches tab grouped by course", () => {
 
   const openBatchesTab = async () => {
     render(<LiveClassesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Batches \(3\)/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Batches \(4\)/ }));
     await screen.findByTestId("batch-group-7");
   };
   const footer = () => screen.getByText(/Showing/).closest("span")!;
+  const group = (id: number) => screen.getByTestId(`batch-group-${id}`);
+  const row = (id: number) => screen.getByTestId(`batch-row-${id}`);
 
-  it("shows each course once, with paging counted in courses", async () => {
+  it("shows each course once as a heading, with its batches as separate rows; pages count courses", async () => {
     await openBatchesTab();
-    expect(screen.getAllByText("G 76 BNJ")).toHaveLength(1);
-    expect(within(screen.getByTestId("batch-group-7")).getByText("2 batches")).toBeInTheDocument();
-    expect(screen.getByTestId("batch-group-9")).toBeInTheDocument();
-    expect(footer()).toHaveTextContent("Showing 1 to 2 of 2 courses (3 batches)");
-    expect(screen.getAllByText("Batch enrolments").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Students")).not.toBeInTheDocument();
-    expect(await within(screen.getByTestId("batch-group-7")).findByText("Wed, 2 Dec 2099")).toBeInTheDocument();
-    // The page's Schedule Class button is still there.
-    expect(screen.getAllByRole("button", { name: /Schedule Class/ }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("heading", { name: "G 76 BNJ" })).toHaveLength(1);
+    expect(within(group(7)).getByText("3 Separate Batches")).toBeInTheDocument();
+    expect(within(group(7)).getAllByTestId(/^batch-row-/).map((r) => r.dataset.testid)).toEqual([
+      "batch-row-12", "batch-row-21", "batch-row-40",
+    ]);
+    expect(within(group(9)).getByText("1 Batch")).toBeInTheDocument();
+    expect(footer()).toHaveTextContent("Showing 1 to 2 of 2 courses (4 batches)");
+    expect(await within(row(21)).findByText(/Wed, 2 Dec 2099/)).toBeInTheDocument();
+    // The page's Schedule Class button (header) is still there.
+    expect(screen.getAllByRole("button", { name: /Schedule Class/ }).length).toBeGreaterThan(4);
   });
 
   it("keeps the existing search and instructor / mentor / type filters", async () => {
@@ -73,84 +90,71 @@ describe("Admin Live Classes: Batches tab grouped by course", () => {
 
     fireEvent.change(search, { target: { value: "cmj" } });
     expect(screen.queryByTestId("batch-group-7")).not.toBeInTheDocument();
-    expect(screen.getByTestId("batch-group-9")).toBeInTheDocument();
-    expect(footer()).toHaveTextContent("of 1 course (1 batch, filtered from 3)");
+    expect(group(9)).toBeInTheDocument();
+    expect(footer()).toHaveTextContent("of 1 course (1 batch, filtered from 4)");
 
     fireEvent.change(search, { target: { value: "40" } }); // a batch id
-    expect(within(screen.getByTestId("batch-group-7")).getByText("1 of 2 batches shown (filtered)")).toBeInTheDocument();
+    expect(within(group(7)).getByText("1 shown · 2 hidden by filters")).toBeInTheDocument();
+    expect(within(group(7)).getAllByTestId(/^batch-row-/).map((r) => r.dataset.testid)).toEqual(["batch-row-40"]);
     fireEvent.change(search, { target: { value: "" } });
 
     const selects = screen.getAllByRole("combobox");
     const instructorFilter = selects.find((s) => within(s).queryByText("All Instructors"))!;
-    fireEvent.change(instructorFilter, { target: { value: "Teacher B" } });
-    expect(screen.queryByTestId("batch-group-7")).not.toBeInTheDocument();
-    expect(screen.getByTestId("batch-group-9")).toBeInTheDocument();
-    expect(within(screen.getByTestId("batch-group-9")).getByText("1 batch")).toBeInTheDocument(); // its only batch: not "filtered"
+    fireEvent.change(instructorFilter, { target: { value: "Teacher C" } });
+    expect(within(group(7)).getAllByTestId(/^batch-row-/).map((r) => r.dataset.testid)).toEqual(["batch-row-12"]);
+    expect(screen.queryByTestId("batch-group-9")).not.toBeInTheDocument();
     fireEvent.change(instructorFilter, { target: { value: "ALL" } });
 
     const mentorFilter = selects.find((s) => within(s).queryByText("All Mentors"))!;
     fireEvent.change(mentorFilter, { target: { value: "ASSIGNED" } });
-    const g76 = screen.getByTestId("batch-group-7");
-    expect(within(g76).getByText("1 of 2 batches shown (filtered)")).toBeInTheDocument();
-    fireEvent.click(within(g76).getByRole("button", { name: /View classes/ }));
-    expect(within(g76).getByText(/1 more batch of this course is hidden by the current search or filters/)).toBeInTheDocument();
-    expect(within(g76).queryByTestId("batch-row-40")).not.toBeInTheDocument();
-    expect(within(g76).getByTestId("batch-row-21")).toBeInTheDocument();
+    expect(within(group(7)).getAllByTestId(/^batch-row-/).map((r) => r.dataset.testid)).toEqual(["batch-row-21"]);
+    expect(within(group(7)).getByText("1 shown · 2 hidden by filters")).toBeInTheDocument();
     expect(screen.queryByTestId("batch-group-9")).not.toBeInTheDocument();
     fireEvent.change(mentorFilter, { target: { value: "ALL" } });
 
     const typeFilter = selects.find((s) => within(s).queryByText(/All (Types|Batch Types)/))!;
     fireEvent.change(typeFilter, { target: { value: "ONE_TO_ONE" } });
     expect(screen.queryByTestId("batch-group-7")).not.toBeInTheDocument();
-    expect(screen.getByTestId("batch-group-9")).toBeInTheDocument();
+    expect(group(9)).toBeInTheDocument();
   });
 
-  it("View classes shows the batches with the existing actions, and the classes", async () => {
+  it("every batch row shows its ID and its own Manage, Schedule and Delete actions", async () => {
+    await openBatchesTab();
+    expect(screen.getAllByTestId(/^batch-row-/)).toHaveLength(4);
+    for (const id of [12, 21, 40, 33]) {
+      const r = row(id);
+      expect(within(r).getByRole("button", { name: `Batch #${id}` })).toBeInTheDocument();
+      expect(within(r).getByRole("button", { name: /Manage Students/ })).toBeInTheDocument();
+      expect(within(r).getByRole("button", { name: /Schedule Class/ })).toBeInTheDocument();
+      expect(within(r).getByTitle("Delete Batch")).toBeInTheDocument();
+    }
+    expect(await within(row(40)).findByText(/No students in this batch, so no student can see or join/)).toBeInTheDocument();
+  });
+
+  it("clicking a batch shows only that batch's students and classes; its window and delete still work", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     await openBatchesTab();
-    const g76 = screen.getByTestId("batch-group-7");
-    fireEvent.click(within(g76).getByRole("button", { name: /View classes/ }));
+    fireEvent.click(within(row(21)).getByRole("button", { name: "Batch #21" }));
+    const d21 = within(row(21)).getByTestId("batch-details-21");
+    expect(await within(d21).findByText("Anu K")).toBeInTheDocument();
+    expect(within(d21).getByText("Bala R")).toBeInTheDocument();
+    expect(within(d21).queryByText("Chitra S")).not.toBeInTheDocument();
+    const cls = await within(d21).findByTestId("class-row-101");
+    expect(cls).toHaveTextContent("Wed, 2 Dec 2099");
+    expect(cls).toHaveTextContent("6:00 PM – 7:00 PM");
+    expect(cls).toHaveTextContent("SCHEDULED");
+    expect(within(d21).getByTestId("class-row-201")).toHaveTextContent("COMPLETED");
+    expect(within(d21).queryByTestId("class-row-103")).not.toBeInTheDocument(); // batch #40's class
 
-    const b21 = within(g76).getByTestId("batch-row-21");
-    expect(within(b21).getByRole("button", { name: /Manage Students/ })).toBeInTheDocument();
-    expect(within(b21).getByRole("button", { name: /Schedule Class/ })).toBeInTheDocument();
-    expect(within(b21).getByTitle("Delete Batch")).toBeInTheDocument();
-    expect(await within(within(g76).getByTestId("batch-row-40")).findByText(/No students in this batch/)).toBeInTheDocument();
-
-    const row = await within(g76).findByTestId("class-row-101");
-    expect(row).toHaveTextContent("Wed, 2 Dec 2099");
-    expect(row).toHaveTextContent("6:00 PM – 7:00 PM");
-    expect(row).toHaveTextContent("SCHEDULED");
-    expect(within(g76).getByTestId("class-row-201")).toHaveTextContent("COMPLETED");
-
-    // Batch details opens the existing Manage Batch window (it loads that batch's students).
-    fireEvent.click(within(b21).getByRole("button", { name: "Batch #21" }));
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/courses/live-batches/21/students/"))).toBe(true),
-    );
+    // "Open batch window" opens the existing window for this batch.
+    fireEvent.click(within(d21).getByRole("button", { name: /Open batch window/ }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("G 76 BNJ");
 
     // Delete still asks first and calls the same endpoint as before (mocked here).
-    fireEvent.click(within(within(screen.getByTestId("batch-group-7")).getByTestId("batch-row-40")).getByTitle("Delete Batch"));
+    fireEvent.click(within(row(40)).getByTitle("Delete Batch"));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([u, i]) => String(u).endsWith("/api/courses/live-batches/40/") && i?.method === "DELETE")).toBe(true),
     );
     expect(window.confirm).toHaveBeenCalledTimes(1);
-  });
-
-  it("every batch keeps its ID and its Manage, Schedule and Delete actions", async () => {
-    await openBatchesTab();
-    for (const [courseId, batchIds] of [[7, [21, 40]], [9, [33]]] as const) {
-      const g = screen.getByTestId(`batch-group-${courseId}`);
-      fireEvent.click(within(g).getByRole("button", { name: /View classes/ }));
-      for (const id of batchIds) {
-        const row = within(g).getByTestId(`batch-row-${id}`);
-        expect(within(row).getByRole("button", { name: `Batch #${id}` })).toBeInTheDocument();
-        expect(within(row).getByRole("button", { name: /Manage Students/ })).toBeInTheDocument();
-        expect(within(row).getByRole("button", { name: /Schedule Class/ })).toBeInTheDocument();
-        expect(within(row).getByTitle("Delete Batch")).toBeInTheDocument();
-      }
-    }
-    // Every batch from the API is reachable: 3 batch rows for 3 batches.
-    expect(screen.getAllByTestId(/^batch-row-/)).toHaveLength(3);
   });
 });

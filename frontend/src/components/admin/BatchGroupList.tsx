@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronDown, Loader2 } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
 import {
   classWhen,
   fetchAllPages,
@@ -17,27 +17,44 @@ import {
   type UpcomingInfo,
 } from "@/lib/batchGroups";
 
-// Past classes shown before "Show all" in an expanded course.
+// Past classes shown before "Show all" in a batch's details.
 const PAST_PREVIEW = 10;
 
+// A student row from GET /api/courses/live-batches/<id>/students/ (LiveBatchStudentSerializer).
+export interface BatchStudentRow {
+  id: number;
+  student: number;
+  student_username?: string | null;
+  student_name?: string | null;
+  student_email?: string | null;
+  student_phone?: string | null;
+  created_at?: string | null;
+}
+
 interface Props<B extends BatchRow, C extends ClassRow> {
-  // The current page of course groups (already filtered by the page's search/filters).
+  // The current page of courses (batches already filtered by the page's search/filters).
   groups: BatchGroup<B>[];
   // The page's cookie-authenticated fetch (path relative to the API).
   fetcher: (path: string) => Promise<Response>;
   // Changes whenever the page reloads its batch list (after any batch/class action);
-  // class counts and open class lists are reloaded then.
+  // class counts and open batch details are reloaded then.
   refreshToken: unknown;
-  // How many batches each course has before search/filters, so a row can say when
-  // some of its batches are hidden by them.
+  // How many batches each course has before search/filters.
   totalBatchesByCourse?: Map<number, number>;
+  // Opens the existing batch window for one batch.
   onOpenBatch: (b: B) => void;
   renderBatchActions: (b: B) => ReactNode;
   renderClassStatus: (c: C) => ReactNode;
   renderClassActions: (c: C) => ReactNode;
 }
 
-type ClassLoad<C> = { token: unknown; rows: C[] | null; error: boolean };
+type Load<T> = { token: unknown; rows: T[] | null; error: boolean };
+
+// Per-batch API lists, each request scoped to ONE batch.
+const BATCH_PATHS = {
+  classes: (id: number) => `/api/courses/live-classes/?batch=${id}&page_size=100`,
+  students: (id: number) => `/api/courses/live-batches/${id}/students/?page_size=100`,
+} as const;
 
 const typeLabel = (t: string) => (t === "ONE_TO_ONE" ? "1-on-1" : "Group");
 const typeBadge = (t: string) =>
@@ -51,10 +68,42 @@ const fmtDate = (iso?: string | null) => {
   return isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
 };
 
-const names = (list: string[], empty: string) =>
-  list.length === 0 ? empty : list.length <= 2 ? list.join(", ") : `${list.slice(0, 2).join(", ")} +${list.length - 2}`;
+const batchCountLabel = (n: number) => (n === 1 ? "1 Batch" : `${n} Separate Batches`);
 
-const loadKeyOf = (g: BatchGroup) => `${g.key}:${g.batches.map((b) => b.id).join(",")}`;
+// Loads a per-batch list for every expanded batch (once per refreshToken), each from its own request.
+function useBatchLists<T>(
+  kind: keyof typeof BATCH_PATHS,
+  expandedKey: string,
+  refreshToken: unknown,
+  fetcherRef: { current: (path: string) => Promise<Response> },
+) {
+  const [data, setData] = useState<Record<number, Load<T>>>({});
+  const inFlight = useRef(new Map<number, unknown>());
+
+  useEffect(() => {
+    const ids = expandedKey ? expandedKey.split(",").map(Number) : [];
+    for (const id of ids) {
+      if (data[id]?.token === refreshToken || inFlight.current.get(id) === refreshToken) continue;
+      inFlight.current.set(id, refreshToken);
+      const token = refreshToken;
+      fetchAllPages<T>(fetcherRef.current, BATCH_PATHS[kind](id))
+        .then((rows) => setData((prev) => ({ ...prev, [id]: { token, rows, error: false } })))
+        .catch(() => setData((prev) => ({ ...prev, [id]: { token, rows: prev[id]?.rows ?? null, error: true } })))
+        .finally(() => {
+          if (inFlight.current.get(id) === token) inFlight.current.delete(id);
+        });
+    }
+  }, [kind, expandedKey, refreshToken, data, fetcherRef]);
+
+  const retry = (id: number) =>
+    setData((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+
+  return { data, retry };
+}
 
 export default function BatchGroupList<B extends BatchRow, C extends ClassRow>({
   groups,
@@ -99,345 +148,318 @@ export default function BatchGroupList<B extends BatchRow, C extends ClassRow>({
   const upcomingMap = summary.map || new Map<number, UpcomingInfo>();
   const showCounts = !!summary.map;
 
-  // ---- Expanded courses and their class lists ----
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [showAllPast, setShowAllPast] = useState<Set<string>>(() => new Set());
-  const [classData, setClassData] = useState<Record<string, ClassLoad<C>>>({});
-  const inFlight = useRef(new Map<string, unknown>());
+  // ---- Expanded batches: each one's own students and classes ----
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  const [showAllPast, setShowAllPast] = useState<Set<number>>(() => new Set());
+  const expandedKey = Array.from(expanded).sort((a, b) => a - b).join(",");
+  const classLists = useBatchLists<C>("classes", expandedKey, refreshToken, fetcherRef);
+  const studentLists = useBatchLists<BatchStudentRow>("students", expandedKey, refreshToken, fetcherRef);
 
-  useEffect(() => {
-    for (const g of groups) {
-      if (!expanded.has(g.key)) continue;
-      const key = loadKeyOf(g);
-      if (classData[key]?.token === refreshToken || inFlight.current.get(key) === refreshToken) continue;
-      inFlight.current.set(key, refreshToken);
-      const token = refreshToken;
-      Promise.all(
-        g.batches.map((b) =>
-          fetchAllPages<C>(fetcherRef.current, `/api/courses/live-classes/?batch=${b.id}&page_size=100`),
-        ),
-      )
-        .then((lists) => {
-          setClassData((prev) => ({ ...prev, [key]: { token, rows: lists.flat(), error: false } }));
-        })
-        .catch(() => {
-          setClassData((prev) => ({ ...prev, [key]: { token, rows: prev[key]?.rows ?? null, error: true } }));
-        })
-        .finally(() => {
-          if (inFlight.current.get(key) === token) inFlight.current.delete(key);
-        });
-    }
-  }, [groups, expanded, refreshToken, classData]);
-
-  const toggle = (key: string) =>
+  const toggle = (id: number) =>
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
-
-  const retryClasses = (key: string) =>
-    setClassData((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-
-  const countCell = (n: number) =>
-    showCounts ? (
-      <span className="font-semibold text-white">{n}</span>
-    ) : summaryLoading ? (
-      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" aria-label="Loading" />
-    ) : (
-      <span className="text-zinc-500">—</span>
-    );
 
   return (
     <div>
       {summary.error && !summaryLoading && (
         <div className="flex items-center justify-between gap-3 px-4 py-2 bg-red-500/10 border-b border-red-500/20 text-xs text-red-300">
           <span>Couldn&apos;t load scheduled class counts.</span>
-          <button type="button" onClick={() => setSummaryRetry((n) => n + 1)} className="font-semibold underline" aria-label="Retry loading scheduled class counts">
+          <button
+            type="button"
+            onClick={() => setSummaryRetry((n) => n + 1)}
+            className="font-semibold underline"
+            aria-label="Retry loading scheduled class counts"
+          >
             Retry
           </button>
         </div>
       )}
 
-      {/* Column headings (wide screens) */}
-      <div className="hidden xl:grid xl:grid-cols-[minmax(0,2fr)_90px_minmax(0,1.2fr)_minmax(0,1fr)_80px_90px_minmax(0,1.5fr)_130px] gap-4 px-4 py-3 bg-[#141419] border-b border-white/[0.08] text-zinc-400 uppercase tracking-wider text-[11px] font-semibold">
-        <span>Course</span>
-        <span>Type</span>
-        <span>Instructor</span>
-        <span>Mentor</span>
-        <span title="Sum of each batch's enrolments: a student in two batches is counted twice">Batch enrolments</span>
-        <span>Scheduled</span>
-        <span>Next class (IST)</span>
-        <span className="text-right">Classes</span>
-      </div>
-
-      <ul className="divide-y divide-white/[0.06]">
+      <div className="divide-y divide-white/[0.08]">
         {groups.map((g) => {
-          const isOpen = expanded.has(g.key);
           const up = groupUpcoming(g, upcomingMap);
-          const next = up.next ? classWhen(up.next) : null;
-          const panelId = `batch-group-${g.courseId}`;
           const totalBatches = Math.max(totalBatchesByCourse?.get(g.courseId) ?? g.batches.length, g.batches.length);
           const hiddenBatches = totalBatches - g.batches.length;
+          const titleId = `course-${g.courseId}-title`;
           return (
-            <li key={g.key} className="p-4 text-xs" data-testid={panelId}>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3 xl:grid-cols-[minmax(0,2fr)_90px_minmax(0,1.2fr)_minmax(0,1fr)_80px_90px_minmax(0,1.5fr)_130px] xl:gap-4 xl:items-center">
-                <div className="col-span-2 xl:col-span-1 min-w-0">
-                  <p className="font-bold text-sm text-white break-words">{g.title}</p>
-                  <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                    <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
-                        hiddenBatches > 0 ? "bg-sky-500/10 text-sky-300 border-sky-500/30" : "bg-white/5 text-zinc-400 border-white/10"
-                      }`}
-                    >
-                      {hiddenBatches > 0
-                        ? `${g.batches.length} of ${totalBatches} batches shown (filtered)`
-                        : `${g.batches.length} ${g.batches.length === 1 ? "batch" : "batches"}`}
-                    </span>
-                    {up.emptyBatchesWithClasses.length > 0 && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                        <AlertTriangle className="w-3 h-3" />
-                        {up.emptyBatchesWithClasses.length === 1
-                          ? "1 batch has scheduled classes but no students"
-                          : `${up.emptyBatchesWithClasses.length} batches have scheduled classes but no students`}
-                      </span>
-                    )}
+            <section key={g.key} aria-labelledby={titleId} data-testid={`batch-group-${g.courseId}`} className="px-4 py-5">
+              {/* Course heading: a heading, not a batch */}
+              <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-[#facc15]/10 border border-[#facc15]/20 text-[#facc15] flex items-center justify-center shrink-0" aria-hidden="true">
+                    <BookOpen className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-500 font-semibold">Course</p>
+                    <h3 id={titleId} className="text-base font-bold text-white break-words leading-tight">
+                      {g.title}
+                    </h3>
                   </div>
                 </div>
-
-                <Cell label="Type">
-                  <span className="flex gap-1 flex-wrap">
-                    {g.batchTypes.map((t) => (
-                      <span key={t} className={`px-2 py-0.5 rounded text-[10px] font-bold ${typeBadge(t)}`}>
-                        {typeLabel(t)}
-                      </span>
-                    ))}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/[0.06] text-zinc-200 border border-white/10">
+                    {batchCountLabel(totalBatches)}
                   </span>
-                </Cell>
-                <Cell label="Instructor">
-                  <span className="text-zinc-300 break-words" title={g.instructors.join(", ")}>
-                    {names(g.instructors, "Unassigned")}
-                  </span>
-                </Cell>
-                <Cell label="Mentor">
-                  {g.mentors.length ? (
-                    <span className="text-[#facc15] font-medium break-words" title={g.mentors.join(", ")}>
-                      {names(g.mentors, "")}
+                  {hiddenBatches > 0 && (
+                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/30">
+                      {g.batches.length} shown · {hiddenBatches} hidden by filters
                     </span>
-                  ) : (
-                    <span className="text-zinc-500 italic">None assigned</span>
                   )}
-                </Cell>
-                <Cell label="Batch enrolments">
-                  <span
-                    className="font-semibold text-white"
-                    title="Sum of each batch's enrolments: a student in two batches is counted twice"
-                  >
-                    {g.studentTotal}
-                  </span>
-                </Cell>
-                <Cell label="Scheduled classes">{countCell(up.count)}</Cell>
-                <Cell label="Next class (IST)" wide>
-                  {!showCounts ? (
-                    countCell(0)
-                  ) : next && up.next ? (
-                    <span>
-                      <span className="block text-zinc-200 font-medium">
-                        {up.next.status === "LIVE" ? <span className="text-red-400 font-bold">Live now · </span> : null}
-                        {next.date}
-                      </span>
-                      <span className="block text-zinc-500 text-[11px]">{timeRange(next)} IST</span>
+                  {up.emptyBatchesWithClasses.length > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      <AlertTriangle className="w-3 h-3" />
+                      {up.emptyBatchesWithClasses.length === 1
+                        ? "1 batch has scheduled classes but no students"
+                        : `${up.emptyBatchesWithClasses.length} batches have scheduled classes but no students`}
                     </span>
-                  ) : (
-                    <span className="text-zinc-500">No upcoming class</span>
                   )}
-                </Cell>
-                <div className="col-span-2 xl:col-span-1 flex xl:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => toggle(g.key)}
-                    aria-expanded={isOpen}
-                    aria-controls={`${panelId}-panel`}
-                    className="w-full xl:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-white text-[11px] font-bold transition-colors"
-                  >
-                    {isOpen ? "Hide classes" : "View classes"}
-                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOpen ? "rotate-180" : ""}`} />
-                  </button>
                 </div>
-              </div>
+              </header>
 
-              {isOpen && (
-                <div id={`${panelId}-panel`} className="mt-4 rounded-xl border border-white/10 bg-black/30 p-4 space-y-5">
-                  {/* Batches in this course */}
-                  <section>
-                    <h4 className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-2">
-                      Batches ({g.batches.length})
-                    </h4>
-                    {hiddenBatches > 0 && (
-                      <p className="mb-2 text-[11px] text-sky-300">
-                        {hiddenBatches} more {hiddenBatches === 1 ? "batch" : "batches"} of this course {hiddenBatches === 1 ? "is" : "are"} hidden by
-                        the current search or filters; the counts and classes here cover only the batches shown.
-                      </p>
-                    )}
-                    <div className="space-y-2">
-                      {g.batches.map((b) => {
-                        const info = upcomingMap.get(b.id);
-                        const empty = !!info && info.count > 0 && !(Number(b.student_count) > 0);
-                        return (
-                          <div
-                            key={b.id}
-                            data-testid={`batch-row-${b.id}`}
-                            className={`rounded-lg border px-3 py-2.5 flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-4 ${
-                              empty ? "border-amber-500/40 bg-amber-500/5" : "border-white/[0.06] bg-white/[0.02]"
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenBatch(b)}
-                                  className="font-bold text-white hover:text-[#facc15] hover:underline underline-offset-2"
-                                  title="View batch details and enrolled students"
-                                >
-                                  Batch #{b.id}
-                                </button>
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${typeBadge(b.batch_type || "")}`}>
-                                  {typeLabel(b.batch_type || "")}
-                                </span>
-                                <span className="text-zinc-400">
-                                  <span className="font-semibold text-white">{Number(b.student_count) || 0}</span>
-                                  {b.max_participants ? ` / ${b.max_participants} max` : " students"}
-                                </span>
-                                <span className="text-zinc-500">·</span>
-                                <span className="text-zinc-400">
-                                  Scheduled: <span className="font-semibold text-white">{showCounts ? info?.count ?? 0 : "…"}</span>
-                                </span>
-                              </div>
-                              {showCounts && info?.next && (
-                                <p className="text-[11px] text-zinc-400">
-                                  Next class:{" "}
-                                  <span className="text-zinc-200 font-medium">
-                                    {classWhen(info.next).date} · {timeRange(classWhen(info.next))} IST
-                                  </span>
-                                </p>
-                              )}
-                              <p className="text-[11px] text-zinc-500 break-words">
-                                Instructor: <span className="text-zinc-300">{instructorLabel(b) || "Unassigned"}</span>
-                                {" · "}Mentor: <span className="text-zinc-300">{mentorLabel(b) || "None"}</span>
-                                {" · "}Created {fmtDate(b.created_at)}
-                              </p>
-                              {empty && (
-                                <p className="flex items-center gap-1.5 text-[11px] text-amber-300 font-medium">
-                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                  No students in this batch, so no student can see or join its {info!.count} scheduled{" "}
-                                  {info!.count === 1 ? "class" : "classes"}.
-                                </p>
-                              )}
-                            </div>
-                            <div className="shrink-0 [&>div]:justify-start lg:[&>div]:justify-end">{renderBatchActions(b)}</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
+              {/* Every batch: its own independent row */}
+              <ul className="space-y-2.5" aria-label={`Batches of ${g.title}`}>
+                {g.batches.map((b) => {
+                  const info = upcomingMap.get(b.id);
+                  const empty = !!info && info.count > 0 && !(Number(b.student_count) > 0);
+                  const isOpen = expanded.has(b.id);
+                  const detailsId = `batch-${b.id}-details`;
+                  const next = info?.next ? classWhen(info.next) : null;
+                  return (
+                    <li
+                      key={b.id}
+                      data-testid={`batch-row-${b.id}`}
+                      className={`rounded-xl border ${
+                        empty ? "border-amber-500/40 bg-amber-500/[0.04]" : "border-white/10 bg-white/[0.02]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => toggle(b.id)}
+                          aria-expanded={isOpen}
+                          aria-controls={detailsId}
+                          title="Show this batch's students and classes"
+                          className="group inline-flex items-center gap-1.5 rounded-lg -ml-1 px-1 py-0.5 hover:bg-white/5"
+                        >
+                          <ChevronRight
+                            aria-hidden="true"
+                            className={`w-4 h-4 text-zinc-400 transition-transform ${isOpen ? "rotate-90" : ""}`}
+                          />
+                          <span className="font-bold text-sm text-white group-hover:text-[#facc15]">Batch #{b.id}</span>
+                        </button>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${typeBadge(b.batch_type || "")}`}>
+                          {typeLabel(b.batch_type || "")}
+                        </span>
+                        <div className="ml-auto [&>div]:justify-end">{renderBatchActions(b)}</div>
+                      </div>
 
-                  {/* Classes of this course's batches */}
-                  <ClassesSection
-                    data={classData[loadKeyOf(g)]}
-                    loading={classData[loadKeyOf(g)]?.token !== refreshToken}
-                    showAllPast={showAllPast.has(g.key)}
-                    onShowAllPast={() => setShowAllPast((prev) => new Set(prev).add(g.key))}
-                    onRetry={() => retryClasses(loadKeyOf(g))}
-                    renderClassStatus={renderClassStatus}
-                    renderClassActions={renderClassActions}
-                  />
-                </div>
-              )}
-            </li>
+                      <dl className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1.9fr)_minmax(0,0.7fr)] gap-x-4 gap-y-2.5 px-3.5 py-3 text-xs">
+                        <Fact label="Students">
+                          <span className="font-semibold text-white">{Number(b.student_count) || 0}</span>
+                          <span className="text-zinc-500">{b.max_participants ? ` / ${b.max_participants} max` : " enrolled"}</span>
+                        </Fact>
+                        <Fact label="Instructor">
+                          <span className="text-zinc-200 break-words">{instructorLabel(b) || "Unassigned"}</span>
+                        </Fact>
+                        <Fact label="Mentor">
+                          {mentorLabel(b) ? (
+                            <span className="text-[#facc15] font-medium break-words">{mentorLabel(b)}</span>
+                          ) : (
+                            <span className="text-zinc-500 italic">None assigned</span>
+                          )}
+                        </Fact>
+                        <Fact label="Next class (IST)" wide>
+                          {!showCounts ? (
+                            summaryLoading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" aria-label="Loading" />
+                            ) : (
+                              <span className="text-zinc-500">—</span>
+                            )
+                          ) : next && info?.next ? (
+                            <span className="text-zinc-200">
+                              {info.next.status === "LIVE" && <span className="text-red-400 font-bold">Live now · </span>}
+                              <span className="font-medium">{next.date}</span>
+                              <span className="text-zinc-400"> · {timeRange(next)}</span>
+                            </span>
+                          ) : (
+                            <span className="text-zinc-500">No upcoming class</span>
+                          )}
+                        </Fact>
+                        <Fact label="Scheduled">
+                          {showCounts ? (
+                            <span className="font-semibold text-white">{info?.count ?? 0}</span>
+                          ) : (
+                            <span className="text-zinc-500">…</span>
+                          )}
+                        </Fact>
+                      </dl>
+
+                      {empty && (
+                        <p className="flex items-center gap-1.5 px-3.5 pb-3 -mt-1 text-[11px] text-amber-300 font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          No students in this batch, so no student can see or join its {info!.count} scheduled{" "}
+                          {info!.count === 1 ? "class" : "classes"}.
+                        </p>
+                      )}
+
+                      {isOpen && (
+                        <BatchDetails
+                          id={detailsId}
+                          batch={b}
+                          students={studentLists.data[b.id]}
+                          classes={classLists.data[b.id]}
+                          refreshToken={refreshToken}
+                          showAllPast={showAllPast.has(b.id)}
+                          onShowAllPast={() => setShowAllPast((prev) => new Set(prev).add(b.id))}
+                          onRetryStudents={() => studentLists.retry(b.id)}
+                          onRetryClasses={() => classLists.retry(b.id)}
+                          onOpenBatch={() => onOpenBatch(b)}
+                          renderClassStatus={renderClassStatus}
+                          renderClassActions={renderClassActions}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           );
         })}
-      </ul>
+      </div>
     </div>
   );
 }
 
-function Cell({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+function Fact({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className={`min-w-0 ${wide ? "col-span-2 xl:col-span-1" : ""}`}>
-      <p className="xl:hidden text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">{label}</p>
-      {children}
+    <div className={`min-w-0 ${wide ? "col-span-2 sm:col-span-1" : ""}`}>
+      <dt className="text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">{label}</dt>
+      <dd>{children}</dd>
     </div>
   );
 }
 
-function ClassesSection<C extends ClassRow>({
-  data,
-  loading,
+// The selected batch's own students and classes (both loaded for this batch id only).
+function BatchDetails<B extends BatchRow, C extends ClassRow>({
+  id,
+  batch,
+  students,
+  classes,
+  refreshToken,
   showAllPast,
   onShowAllPast,
-  onRetry,
+  onRetryStudents,
+  onRetryClasses,
+  onOpenBatch,
   renderClassStatus,
   renderClassActions,
 }: {
-  data: ClassLoad<C> | undefined;
-  loading: boolean;
+  id: string;
+  batch: B;
+  students: Load<BatchStudentRow> | undefined;
+  classes: Load<C> | undefined;
+  refreshToken: unknown;
   showAllPast: boolean;
   onShowAllPast: () => void;
-  onRetry: () => void;
+  onRetryStudents: () => void;
+  onRetryClasses: () => void;
+  onOpenBatch: () => void;
   renderClassStatus: (c: C) => ReactNode;
   renderClassActions: (c: C) => ReactNode;
 }) {
-  const rows = data?.rows ?? null;
-  const { upcoming, past } = splitClasses(rows || []);
+  const classRows = classes?.rows ?? null;
+  const { upcoming, past } = splitClasses(classRows || []);
   const pastShown = showAllPast ? past : past.slice(0, PAST_PREVIEW);
+  const studentRows = students?.rows ?? null;
 
   return (
-    <section>
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <h4 className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Classes</h4>
-        <span className="text-[10px] text-zinc-500">
-          {loading && rows ? "Refreshing… · " : ""}Times in IST
-        </span>
+    <div id={id} className="border-t border-white/[0.06] px-3.5 py-4 space-y-4" data-testid={`batch-details-${batch.id}`}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <p className="text-[11px] text-zinc-400">
+          Details of <span className="text-white font-semibold">Batch #{batch.id}</span> only
+        </p>
+        <button
+          type="button"
+          onClick={onOpenBatch}
+          className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white"
+        >
+          <ExternalLink className="w-3.5 h-3.5" /> Open batch window
+        </button>
       </div>
 
-      {!rows && loading ? (
-        <div className="py-8 text-center text-zinc-500 flex items-center justify-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading classes…
-        </div>
-      ) : data?.error && !rows ? (
-        <div className="py-6 text-center text-red-400">
-          Couldn&apos;t load the classes.{" "}
-          <button type="button" onClick={onRetry} className="underline font-semibold" aria-label="Retry loading classes">
-            Retry
-          </button>
-        </div>
-      ) : rows && rows.length === 0 ? (
-        <p className="py-6 text-center text-zinc-500">No classes have been scheduled for these batches yet.</p>
-      ) : (
-        <div className="space-y-4">
-          {data?.error && (
-            <p className="text-red-400 text-[11px]">
-              Couldn&apos;t refresh the classes.{" "}
-              <button type="button" onClick={onRetry} className="underline font-semibold" aria-label="Retry loading classes">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]">
+        {/* This batch's students */}
+        <section aria-label={`Students of batch #${batch.id}`}>
+          <h4 className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-2">
+            Students{studentRows ? ` (${studentRows.length})` : ""}
+          </h4>
+          {!studentRows && students?.token !== refreshToken ? (
+            <p className="py-6 text-center text-zinc-500 text-xs flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading students…
+            </p>
+          ) : students?.error && !studentRows ? (
+            <p className="py-4 text-center text-red-400 text-xs">
+              Couldn&apos;t load the students.{" "}
+              <button type="button" onClick={onRetryStudents} className="underline font-semibold" aria-label="Retry loading students">
                 Retry
               </button>
             </p>
+          ) : studentRows && studentRows.length === 0 ? (
+            <p className="py-4 text-center text-zinc-500 text-xs">No students in this batch yet.</p>
+          ) : (
+            <ul className="border border-white/[0.06] rounded-xl divide-y divide-white/[0.05] max-h-80 overflow-y-auto text-xs">
+              {(studentRows || []).map((s) => (
+                <li key={s.id} className="px-3 py-2 flex items-center justify-between gap-3" data-testid={`batch-student-${s.student}`}>
+                  <span className="min-w-0">
+                    <span className="block text-white font-medium truncate">{s.student_name || s.student_username || `Student #${s.student}`}</span>
+                    <span className="block text-zinc-500 text-[11px] truncate">
+                      {s.student_phone || s.student_email || (s.student_username ? `@${s.student_username}` : "")}
+                    </span>
+                  </span>
+                  <span className="text-[10px] text-zinc-500 shrink-0">Added {fmtDate(s.created_at)}</span>
+                </li>
+              ))}
+            </ul>
           )}
-          <ClassTable title={`Upcoming (${upcoming.length})`} rows={upcoming} renderClassStatus={renderClassStatus} renderClassActions={renderClassActions} />
-          <ClassTable title={`Past & cancelled (${past.length})`} rows={pastShown} renderClassStatus={renderClassStatus} renderClassActions={renderClassActions} />
-          {!showAllPast && past.length > PAST_PREVIEW && (
-            <button type="button" onClick={onShowAllPast} className="text-[11px] font-semibold text-[#facc15] hover:text-yellow-400">
-              Show all {past.length} past classes
-            </button>
+        </section>
+
+        {/* This batch's classes */}
+        <section aria-label={`Classes of batch #${batch.id}`}>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h4 className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Classes</h4>
+            <span className="text-[10px] text-zinc-500">Times in IST</span>
+          </div>
+          {!classRows && classes?.token !== refreshToken ? (
+            <p className="py-6 text-center text-zinc-500 text-xs flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading classes…
+            </p>
+          ) : classes?.error && !classRows ? (
+            <p className="py-4 text-center text-red-400 text-xs">
+              Couldn&apos;t load the classes.{" "}
+              <button type="button" onClick={onRetryClasses} className="underline font-semibold" aria-label="Retry loading classes">
+                Retry
+              </button>
+            </p>
+          ) : classRows && classRows.length === 0 ? (
+            <p className="py-4 text-center text-zinc-500 text-xs">No classes have been scheduled for this batch yet.</p>
+          ) : (
+            <div className="space-y-4">
+              <ClassTable title={`Upcoming (${upcoming.length})`} rows={upcoming} renderClassStatus={renderClassStatus} renderClassActions={renderClassActions} />
+              <ClassTable title={`Past & cancelled (${past.length})`} rows={pastShown} renderClassStatus={renderClassStatus} renderClassActions={renderClassActions} />
+              {!showAllPast && past.length > PAST_PREVIEW && (
+                <button type="button" onClick={onShowAllPast} className="text-[11px] font-semibold text-[#facc15] hover:text-yellow-400">
+                  Show all {past.length} past classes
+                </button>
+              )}
+            </div>
           )}
-        </div>
-      )}
-    </section>
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -456,28 +478,19 @@ function ClassTable<C extends ClassRow>({
   return (
     <div>
       <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1.5">{title}</p>
-      <div className="border border-white/[0.06] rounded-xl divide-y divide-white/[0.05]">
-        <div className="hidden md:grid md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,1.1fr)_70px_minmax(0,1.2fr)] gap-3 px-3.5 py-2 text-[10px] uppercase tracking-wider text-zinc-500">
-          <span>Date</span>
-          <span>Start – end</span>
-          <span>Class</span>
-          <span>Instructor</span>
-          <span>Batch</span>
-          <span>Status</span>
-        </div>
+      <div className="border border-white/[0.06] rounded-xl divide-y divide-white/[0.05] text-xs">
         {rows.map((c) => {
           const w = classWhen(c);
           return (
-            <div key={c.id} data-testid={`class-row-${c.id}`} className="px-3.5 py-2.5 space-y-2">
-              <div className="grid grid-cols-2 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,1.1fr)_70px_minmax(0,1.2fr)] gap-x-3 gap-y-1 md:items-center">
+            <div key={c.id} data-testid={`class-row-${c.id}`} className="px-3 py-2.5 space-y-2">
+              <div className="grid grid-cols-2 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 md:items-center">
                 <span className="text-white font-medium">{w.date}</span>
                 <span className="text-zinc-300">{timeRange(w)}</span>
                 <span className="col-span-2 md:col-span-1 text-zinc-200 truncate" title={c.title || ""}>
                   {c.title || "Live class"}
                 </span>
                 <span className="text-zinc-400 truncate">{c.instructor_name || "—"}</span>
-                <span className="text-zinc-500">#{c.batch ?? "—"}</span>
-                <div className="col-span-2 md:col-span-1">{renderClassStatus(c)}</div>
+                <div>{renderClassStatus(c)}</div>
               </div>
               <div className="[&>*]:justify-start md:[&>*]:justify-end">{renderClassActions(c)}</div>
             </div>
