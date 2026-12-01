@@ -29,6 +29,28 @@ describe("joinPhone", () => {
     expect(joinPhone(code, typed)).toBe(expected);
   });
 
+  // Regression: Indian numbers that start with 91 lost those digits (9167718589 -> +9167718589).
+  it.each([
+    ["9167718589", "+919167718589"],
+    ["9178573128", "+919178573128"],
+    ["9876543210", "+919876543210"],
+    ["+91 9167718589", "+919167718589"],
+    ["09167718589", "+919167718589"],
+    ["91 9167718589", "+919167718589"],
+    ["919167718589", "+919167718589"],
+    ["0091 91677 18589", "+919167718589"],
+    ["(+91) 91677-18589", "+919167718589"],
+    [" 91677 18589 ", "+919167718589"],
+    ["9191919191", "+919191919191"],
+  ])("India: %s -> %s", (typed, expected) => {
+    expect(joinPhone("+91", typed)).toBe(expected);
+  });
+
+  it("India: a wrong-length number is sent as typed (the server rejects it), never shortened", () => {
+    expect(joinPhone("+91", "916771858")).toBe("+91916771858");
+    expect(joinPhone("+91", "91677185891")).toBe("+9191677185891");
+  });
+
   it("returns empty for empty input", () => {
     expect(joinPhone("+353", "")).toBe("");
     expect(joinPhone("+353", "   ")).toBe("");

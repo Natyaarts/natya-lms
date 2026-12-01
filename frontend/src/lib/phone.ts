@@ -95,6 +95,14 @@ export function joinPhone(dialCode: string, typed: string): string {
   let digits = raw.replace(/[^0-9]/g, "");
   if (digits.startsWith("00")) return "+" + digits.slice(2);
   const codeDigits = dialCode.replace(/[^0-9]/g, "");
+  if (codeDigits === "91") {
+    // India: mobile numbers are exactly 10 digits and many start with 91 themselves
+    // (9167718589), so a prefix is removed only when the rest is a full 10-digit number:
+    // a pasted "91" (12 digits) or a trunk "0" (11 digits). "0091..." is handled above.
+    if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+    else if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+    return digits ? `${dialCode}${digits}` : "";
+  }
   if (codeDigits && digits.startsWith(codeDigits) && digits.length > codeDigits.length + 5) {
     digits = digits.slice(codeDigits.length);
   }
