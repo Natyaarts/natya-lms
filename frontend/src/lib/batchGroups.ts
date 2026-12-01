@@ -12,6 +12,7 @@ export interface BatchRow {
   instructor?: number | null;
   instructor_name?: string | null;
   instructor_username?: string | null;
+  substitute_teacher_details?: { id: number; name?: string | null; username?: string | null }[] | null;
   mentor_name?: string | null;
   mentor_username?: string | null;
   batch_type?: string | null;

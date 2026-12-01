@@ -84,6 +84,7 @@ def teaching_staff_user_ids(live_class):
     ids = {live_class.instructor_id, live_class.substitute_instructor_id}
     if live_class.batch_id:
         ids.update({live_class.batch.instructor_id, live_class.batch.mentor_id})
+        ids.update(live_class.batch.substitute_teachers.values_list("id", flat=True))
     if live_class.course_id:
         ids.update(CourseInstructor.objects.filter(course_id=live_class.course_id).values_list("user_id", flat=True))
     ids.discard(None)

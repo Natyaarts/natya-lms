@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
+import { substituteNames } from "@/lib/batchSubstitutes";
 import {
   X,
   Search,
@@ -32,6 +33,7 @@ type Batch = {
   instructor?: number | null;
   instructor_name?: string;
   instructor_username?: string;
+  substitute_teacher_details?: { id: number; name?: string | null; username?: string | null }[] | null;
   mentor?: number | null;
   mentor_name?: string;
   mentor_username?: string;
@@ -375,6 +377,10 @@ export default function BatchDetailsModal({
       ),
     },
     { label: "Instructor", value: batch.instructor_name || batch.instructor_username || "Unassigned" },
+    {
+      label: "Substitute teachers",
+      value: substituteNames(batch.substitute_teacher_details) || <span className="text-zinc-500 italic">None</span>,
+    },
     {
       label: "Assigned mentor",
       value: batch.mentor_name || batch.mentor_username ? (

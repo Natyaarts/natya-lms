@@ -45,6 +45,7 @@ import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
+import { substituteOptions, substitutePayload, teacherName } from "@/lib/batchSubstitutes";
 
 // Phase 2: full scheduling/management UI for Admin, Teacher and Mentor --
 // the backend (LiveClassViewSet/LiveBatchViewSet) already scopes data and
@@ -413,6 +414,7 @@ export default function LiveClassesPage() {
     instructorId: string;
     mentorId: string;
     studentIds: number[];
+    substituteIds: number[];
   }>({
     courseId: "",
     batchType: "GROUP",
@@ -420,7 +422,9 @@ export default function LiveClassesPage() {
     instructorId: "",
     mentorId: "",
     studentIds: [],
+    substituteIds: [],
   });
+  const [substituteSearch, setSubstituteSearch] = useState("");
   const [batchCreating, setBatchCreating] = useState(false);
   const [batchError, setBatchError] = useState<any>("");
 
@@ -485,7 +489,9 @@ export default function LiveClassesPage() {
       instructorId: currentUser?.id ? String(currentUser.id) : "",
       mentorId: currentUser?.is_mentor ? String(currentUser.id) : "",
       studentIds: [],
+      substituteIds: [],
     });
+    setSubstituteSearch("");
     setShowBatchModal(true);
   };
 
@@ -524,7 +530,11 @@ export default function LiveClassesPage() {
       instructorId: b.instructor ? String(b.instructor) : (currentUser?.id ? String(currentUser.id) : ""),
       mentorId: b.mentor ? String(b.mentor) : (currentUser?.is_mentor ? String(currentUser.id) : ""),
       studentIds: existingStudentIds,
+      substituteIds: Array.isArray(b.substitute_teachers)
+        ? b.substitute_teachers.map((id: unknown) => Number(id)).filter((n: number) => !isNaN(n))
+        : [],
     });
+    setSubstituteSearch("");
     setShowBatchModal(true);
   };
 
@@ -545,6 +555,9 @@ export default function LiveClassesPage() {
       }
       if (isFullAdmin && batchForm.instructorId) {
         batchPayload.instructor = batchForm.instructorId;
+      }
+      if (isFullAdmin) {
+        batchPayload.substitute_teachers = substitutePayload(batchForm.substituteIds, batchForm.instructorId);
       }
       if (batchForm.mentorId) {
         batchPayload.mentor = batchForm.mentorId;
@@ -3557,6 +3570,97 @@ export default function LiveClassesPage() {
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {isFullAdmin && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className={`${labelCls} mb-0`}>
+                      Substitute Teachers ({substitutePayload(batchForm.substituteIds, batchForm.instructorId).length} selected)
+                    </label>
+                    {batchForm.substituteIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setBatchForm((f) => ({ ...f, substituteIds: [] }))}
+                        className="text-[10px] text-zinc-400 hover:text-white font-semibold"
+                      >
+                        Clear All
+                      </button>
+                    )}
+                  </div>
+                  {substitutePayload(batchForm.substituteIds, batchForm.instructorId).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {substitutePayload(batchForm.substituteIds, batchForm.instructorId).map((id) => {
+                        const t = eligibleInstructors.find((u) => u?.id === id);
+                        return (
+                          <span
+                            key={id}
+                            className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg bg-[#facc15]/10 border border-[#facc15]/30 text-[11px] text-white"
+                          >
+                            {t ? teacherName(t) : `Teacher #${id}`}
+                            <button
+                              type="button"
+                              aria-label="Remove substitute teacher"
+                              onClick={() => setBatchForm((f) => ({ ...f, substituteIds: f.substituteIds.filter((x) => x !== id) }))}
+                              className="p-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="relative mb-2">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={substituteSearch}
+                      onChange={(e) => setSubstituteSearch(e.target.value)}
+                      placeholder="Search teachers by name or username..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-zinc-950 border border-white/10 rounded-xl text-white text-xs focus:outline-none focus:border-[#facc15]"
+                    />
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1 bg-zinc-950 border border-white/10 rounded-xl p-2.5">
+                    {(() => {
+                      const options = substituteOptions(eligibleInstructors, batchForm.instructorId, substituteSearch, batchForm.substituteIds);
+                      if (options.length === 0) {
+                        return <p className="text-xs text-zinc-500 p-2">No matching teachers found.</p>;
+                      }
+                      return options.map((u) => {
+                        const isChecked = batchForm.substituteIds.includes(u.id);
+                        return (
+                          <label
+                            key={u.id}
+                            className={`flex items-center gap-2.5 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                              isChecked ? "bg-[#facc15]/10 text-white" : "text-zinc-300 hover:bg-white/5"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() =>
+                                setBatchForm((f) => ({
+                                  ...f,
+                                  substituteIds: isChecked ? f.substituteIds.filter((x) => x !== u.id) : [...f.substituteIds, u.id],
+                                }))
+                              }
+                              className="rounded border-zinc-700 text-[#facc15] focus:ring-[#facc15]"
+                            />
+                            <span className="font-medium text-white">{teacherName(u)}</span>
+                            <span className="text-zinc-500 text-[11px]">@{u.username}</span>
+                            <span className="ml-auto px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 text-[9px] font-bold uppercase">
+                              {u.is_mentor && !u.is_teacher ? "Mentor" : "Teacher"}
+                            </span>
+                          </label>
+                        );
+                      });
+                    })()}
+                  </div>
+                  <p className="text-[11px] text-zinc-500 mt-1">
+                    Substitute teachers can see this batch and its students, schedule its live classes (they teach the classes they schedule), start them as host, mark attendance and write class reports.
+                  </p>
                 </div>
               )}
 

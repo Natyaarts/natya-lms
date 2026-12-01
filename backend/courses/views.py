@@ -10,6 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
 from .models import Course, Module, VideoLesson, Enrollment, LessonProgress, LiveClass, LiveBatch, LiveBatchStudent, LiveClassReport, TranslatedAudio, CourseInstructor, RecurrenceRule, TeacherAvailability, Attendance, VideoProtectionSetting
+from .services.batch_teachers import teaches_live_class
 from .serializers import CourseSerializer, CourseListSerializer, ModuleSerializer, VideoLessonSerializer, LessonProgressSerializer, LiveClassSerializer, LiveClassReportSerializer, LiveBatchSerializer, LiveBatchStudentSerializer, TranslatedAudioSerializer, TranslatedAudioUploadSerializer, CourseInstructorSerializer, RecurrenceRuleSerializer, TeacherAvailabilitySerializer, AttendanceSerializer, VideoProtectionSettingSerializer, AttendanceConfigurationSerializer
 from users.permissions import IsSuperAdminOrTeacherOrReadOnly  # noqa: F401 -- retained for any other reuse; Course/Module/Lesson now use IsSuperAdminOrCourseInstructorOrReadOnly below
 
@@ -106,6 +107,7 @@ class CourseViewSet(viewsets.ModelViewSet):
                 qs = Course.objects.filter(
                     Q(instructors__user=user) |
                     Q(live_batches__instructor=user) |
+                    Q(live_batches__substitute_teachers=user) |
                     Q(live_batches__mentor=user) |
                     Q(enrollments__user=user)
                 ).distinct()
@@ -123,6 +125,7 @@ class CourseViewSet(viewsets.ModelViewSet):
                     public_recorded_q |
                     Q(course_type=Course.CourseType.LIVE, live_batches__students__student=user) |
                     Q(course_type=Course.CourseType.LIVE, live_batches__instructor=user) |
+                    Q(course_type=Course.CourseType.LIVE, live_batches__substitute_teachers=user) |
                     Q(course_type=Course.CourseType.LIVE, live_batches__mentor=user) |
                     Q(enrollments__user=user) |
                     Q(instructors__user=user)
@@ -1513,10 +1516,12 @@ class IsSuperAdminOrAuthorizedTeacherOrReadOnly(permissions.BasePermission):
             return False
         # Teachers/mentors can access classes where they are the batch instructor, direct/substitute instructor, or assigned mentor
         if getattr(request.user, 'is_teacher', False) or getattr(request.user, 'is_mentor', False):
+            from .services.batch_teachers import is_batch_substitute
             is_assigned_instructor = (
                 obj.instructor_id == request.user.id
                 or obj.substitute_instructor_id == request.user.id
                 or obj.batch.instructor_id == request.user.id
+                or is_batch_substitute(request.user, obj.batch)
             )
             is_assigned_mentor = (obj.batch.mentor_id == request.user.id)
             if request.method in permissions.SAFE_METHODS:
@@ -1782,6 +1787,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         elif getattr(user, 'is_teacher', False) or getattr(user, 'is_mentor', False):
             queryset = LiveClass.objects.filter(
                 Q(batch__instructor=user) |
+                Q(batch__substitute_teachers=user) |
                 Q(batch__mentor=user) |
                 Q(instructor=user) |
                 Q(substitute_instructor=user)
@@ -2131,7 +2137,8 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         is_admin = bool(user.is_superuser or user.is_staff)
         is_instructor = bool(
             live_class.instructor_id == user.id or
-            (live_class.batch and live_class.batch.instructor_id == user.id)
+            (live_class.batch and live_class.batch.instructor_id == user.id) or
+            teaches_live_class(user, live_class)
         )
         is_mentor = bool(
             live_class.batch and live_class.batch.mentor_id == user.id
@@ -2451,7 +2458,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         """
         live_class = self.get_object()
         user = request.user
-        is_manager = bool(user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user))
+        is_manager = bool(user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user) or teaches_live_class(user, live_class))
 
         if request.method == 'GET':
             if live_class.status == LiveClass.ClassStatus.COMPLETED or is_manager:
@@ -2517,6 +2524,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             or user.is_staff
             or (live_class.batch and live_class.batch.instructor == user)
             or live_class.instructor == user
+            or teaches_live_class(user, live_class)
         )
         if not is_manager:
             return Response(
@@ -2716,6 +2724,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             or user.is_staff
             or (live_class.batch and live_class.batch.instructor == user)
             or live_class.instructor == user
+            or teaches_live_class(user, live_class)
         )
         if not is_manager:
             return Response(
@@ -2775,6 +2784,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             or user.is_staff
             or (live_class.batch and live_class.batch.instructor == user)
             or live_class.instructor == user
+            or teaches_live_class(user, live_class)
         )
         if not is_manager:
             return Response(
@@ -2803,6 +2813,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             or user.is_staff
             or (live_class.batch and live_class.batch.instructor == user)
             or live_class.instructor == user
+            or teaches_live_class(user, live_class)
         )
         if not is_manager:
             return Response(
@@ -2840,6 +2851,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             or user.is_staff
             or (live_class.batch and live_class.batch.instructor == user)
             or live_class.instructor == user
+            or teaches_live_class(user, live_class)
         )
         if not is_manager:
             return Response(
@@ -2873,7 +2885,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         """Attach a recording URL -- instructor/admin only. Notifies assigned students, reusing NotificationService."""
         live_class = self.get_object()
         user = request.user
-        if not (user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user)):
+        if not (user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user) or teaches_live_class(user, live_class)):
             return Response({"detail": "Only the instructor or admin can attach a recording."}, status=drf_status.HTTP_403_FORBIDDEN)
 
         recording_url = request.data.get('recording_url')
@@ -3049,7 +3061,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         live_class = self.get_object()
 
         # If user is instructor or staff, allow joining without recording student attendance
-        if user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user) or live_class.instructor == user:
+        if user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user) or live_class.instructor == user or teaches_live_class(user, live_class):
             return Response({
                 "status": "host_or_staff",
                 "meeting_url": live_class.host_url or live_class.meeting_url
@@ -3218,7 +3230,8 @@ class IsSuperAdminOrStaffOrReadOnlyBatches(permissions.BasePermission):
             return True
         if getattr(request.user, 'is_teacher', False) or getattr(request.user, 'is_mentor', False):
             if request.method in permissions.SAFE_METHODS:
-                return obj.instructor == request.user or obj.mentor == request.user
+                from .services.batch_teachers import is_batch_substitute
+                return obj.instructor == request.user or obj.mentor == request.user or is_batch_substitute(request.user, obj)
             # Write access to an existing batch: its own instructor or assigned mentor.
             return obj.instructor == request.user or obj.mentor == request.user
         if request.method in permissions.SAFE_METHODS:
@@ -3240,21 +3253,21 @@ class LiveBatchViewSet(viewsets.ModelViewSet):
             queryset = LiveBatch.objects.all()
         elif getattr(user, 'is_teacher', False) or getattr(user, 'is_mentor', False):
             queryset = LiveBatch.objects.filter(
-                Q(instructor=user) | Q(mentor=user)
+                Q(instructor=user) | Q(mentor=user) | Q(substitute_teachers=user)
             ).distinct()
         else:
             queryset = LiveBatch.objects.filter(students__student=user)
 
         # Optimize loading with annotations & select_related
         queryset = queryset.annotate(
-            student_count=Count('students')
+            student_count=Count('students', distinct=True)
         ).select_related('course', 'instructor', 'mentor').only(
             'id', 'course_id', 'instructor_id', 'mentor_id',
             'batch_type', 'max_participants', 'created_at', 'updated_at',
             'course__id', 'course__title',
             'instructor__id', 'instructor__username', 'instructor__first_name', 'instructor__last_name',
             'mentor__id', 'mentor__username', 'mentor__first_name', 'mentor__last_name',
-        ).order_by('-id')
+        ).prefetch_related('substitute_teachers').order_by('-id')
 
         return queryset
 

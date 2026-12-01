@@ -604,6 +604,13 @@ class LiveBatch(models.Model):
         db_index=True,
         help_text="Assigned mentor for this batch who reviews class reports and provides guidance."
     )
+    substitute_teachers = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="substitute_live_batches",
+        help_text="Extra teachers who can view this batch, schedule and conduct its classes "
+                  "(courses.services.batch_teachers).",
+    )
     batch_type = models.CharField(
         max_length=20,
         choices=BatchType.choices,

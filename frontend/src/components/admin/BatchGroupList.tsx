@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, BookOpen, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
+import { substituteNames } from "@/lib/batchSubstitutes";
 import {
   classWhen,
   fetchAllPages,
@@ -264,6 +265,11 @@ export default function BatchGroupList<B extends BatchRow, C extends ClassRow>({
                         </Fact>
                         <Fact label="Instructor">
                           <span className="text-zinc-200 break-words">{instructorLabel(b) || "Unassigned"}</span>
+                          {substituteNames(b.substitute_teacher_details) && (
+                            <span className="block text-[11px] text-zinc-400 break-words mt-0.5">
+                              Substitutes: {substituteNames(b.substitute_teacher_details)}
+                            </span>
+                          )}
                         </Fact>
                         <Fact label="Mentor">
                           {mentorLabel(b) ? (

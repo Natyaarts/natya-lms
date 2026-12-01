@@ -572,6 +572,11 @@ class LiveClassReportSerializer(serializers.ModelSerializer):
         return ""
 
 
+def _teaches_live_class(user, live_class):
+    from courses.services.batch_teachers import teaches_live_class
+    return teaches_live_class(user, live_class)
+
+
 class LiveClassSerializer(serializers.ModelSerializer):
     course = serializers.PrimaryKeyRelatedField(queryset=Course.objects.all(), required=False)
     instructor = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), required=False, allow_null=True)
@@ -686,8 +691,14 @@ class LiveClassSerializer(serializers.ModelSerializer):
                         or self.instance.substitute_instructor_id == user.id
                     )
                 )
-                if batch.instructor != user and not is_existing_class_assignee:
+                from courses.services.batch_teachers import is_batch_substitute
+                user_is_batch_substitute = batch.instructor != user and is_batch_substitute(user, batch)
+                if batch.instructor != user and not is_existing_class_assignee and not user_is_batch_substitute:
                     raise serializers.ValidationError({"batch": "Teachers/mentors can only create/update sessions for their own batches."})
+                # A batch substitute teacher scheduling a class teaches it: they become
+                # the class's substitute instructor (Zoom host, host Join link, pay).
+                if user_is_batch_substitute and not self.instance and not attrs.get('substitute_instructor'):
+                    attrs['substitute_instructor'] = user
 
         duration_minutes = attrs.get('duration_minutes')
         if duration_minutes is None and self.instance:
@@ -714,6 +725,11 @@ class LiveClassSerializer(serializers.ModelSerializer):
                 instructor = self.instance.instructor
             if not instructor and batch:
                 instructor = batch.instructor
+            # A class taught by a substitute is checked against the substitute's own
+            # timetable (classes they instruct or substitute), not the instructor's.
+            substitute = attrs.get('substitute_instructor') if 'substitute_instructor' in attrs else (
+                self.instance.substitute_instructor if self.instance else None
+            )
 
             # Query relevant active sessions within a 24-hour bounding box for efficiency
             qs = LiveClass.objects.filter(status__in=[LiveClass.ClassStatus.SCHEDULED, LiveClass.ClassStatus.LIVE])
@@ -723,26 +739,33 @@ class LiveClassSerializer(serializers.ModelSerializer):
             min_start = scheduled_start - timezone.timedelta(hours=24)
             max_start = end
 
+            if substitute:
+                teacher_q = Q(instructor=substitute) | Q(substitute_instructor=substitute)
+            else:
+                teacher_q = Q(instructor=instructor)
             potential_conflicts = qs.filter(
                 scheduled_start__lt=max_start,
                 scheduled_start__gte=min_start
-            ).filter(Q(batch=batch) | Q(instructor=instructor))
+            ).filter(Q(batch=batch) | teacher_q)
 
             for pc in potential_conflicts:
                 pc_end = pc.scheduled_start + timezone.timedelta(minutes=pc.duration_minutes)
                 if pc.scheduled_start < end and pc_end > scheduled_start:
                     if batch and pc.batch_id == batch.id:
                         raise serializers.ValidationError({"scheduled_start": ["This batch already has another live class scheduled during this time."]})
-                    if instructor and pc.instructor_id == instructor.id:
+                    if substitute:
+                        if (pc.substitute_instructor_id or pc.instructor_id) == substitute.id:
+                            raise serializers.ValidationError({"scheduled_start": ["This teacher already has another live class scheduled during this time."]})
+                    elif instructor and pc.instructor_id == instructor.id:
                         raise serializers.ValidationError({"scheduled_start": ["This instructor already has another live class scheduled during this time."]})
 
             # 3. Availability check (Phase 2) -- opt-in: only enforced if the
             # instructor has defined TeacherAvailability windows at all, so
             # this never restricts scheduling for an instructor who hasn't
             # configured availability (backward compatible).
-            if instructor:
+            if substitute or instructor:
                 from .models import TeacherAvailability
-                windows = TeacherAvailability.objects.filter(user=instructor, is_active=True)
+                windows = TeacherAvailability.objects.filter(user=substitute or instructor, is_active=True)
                 if windows.exists():
                     weekday = scheduled_start.weekday()
                     local_start = timezone.localtime(scheduled_start).time()
@@ -790,7 +813,8 @@ class LiveClassSerializer(serializers.ModelSerializer):
                 # (they're never a LiveBatchStudent on their own batch).
                 # Teacher/mentor can see meeting_url only if they are the
                 # batch instructor.
-                if not instance.batch or instance.batch.instructor != user:
+                from courses.services.batch_teachers import teaches_live_class
+                if not instance.batch or not teaches_live_class(user, instance):
                     ret['meeting_url'] = None
             else:
                 # Student can see meeting_url only if assigned to this batch
@@ -886,6 +910,8 @@ class LiveClassSerializer(serializers.ModelSerializer):
                     can_see_report = True
                 elif getattr(user, 'is_teacher', False) and (instance.instructor_id == user.id or (instance.batch and instance.batch.instructor_id == user.id)):
                     can_see_report = True
+                elif (getattr(user, 'is_teacher', False) or getattr(user, 'is_mentor', False)) and _teaches_live_class(user, instance):
+                    can_see_report = True
                 elif getattr(user, 'is_mentor', False) and instance.batch and instance.batch.mentor_id == user.id:
                     can_see_report = True
                 elif report.is_visible_to_students:
@@ -918,6 +944,11 @@ class LiveBatchSerializer(serializers.ModelSerializer):
     instructor_name = serializers.SerializerMethodField()
     mentor_username = serializers.CharField(source='mentor.username', read_only=True, allow_null=True)
     mentor_name = serializers.SerializerMethodField()
+    # Extra teachers of this batch (admin-managed); see courses.services.batch_teachers.
+    substitute_teachers = serializers.PrimaryKeyRelatedField(
+        many=True, required=False, queryset=User.objects.filter(is_active=True)
+    )
+    substitute_teacher_details = serializers.SerializerMethodField()
 
     class Meta:
         model = LiveBatch
@@ -925,6 +956,7 @@ class LiveBatchSerializer(serializers.ModelSerializer):
             'id', 'course', 'course_title',
             'instructor', 'instructor_username', 'instructor_name',
             'mentor', 'mentor_username', 'mentor_name',
+            'substitute_teachers', 'substitute_teacher_details',
             'batch_type', 'max_participants', 'student_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
@@ -939,8 +971,37 @@ class LiveBatchSerializer(serializers.ModelSerializer):
             return obj.mentor.get_full_name() or obj.mentor.username
         return ""
 
+    def get_substitute_teacher_details(self, obj):
+        if not obj.pk:
+            return []
+        return [
+            {"id": u.id, "name": u.get_full_name() or u.username, "username": u.username}
+            for u in obj.substitute_teachers.all()
+        ]
+
+    def validate_substitute_teachers(self, value):
+        not_teachers = [
+            u.get_full_name() or u.username for u in value
+            if not (getattr(u, 'is_teacher', False) or getattr(u, 'is_mentor', False))
+        ]
+        if not_teachers:
+            raise serializers.ValidationError(
+                f"Only teacher or mentor accounts can be substitute teachers: {', '.join(not_teachers)}."
+            )
+        return value
+
     def validate(self, attrs):
         import django.core.exceptions
+
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        substitutes = attrs.pop('substitute_teachers', None)
+        if substitutes is not None:
+            if user and not (user.is_superuser or user.is_staff):
+                raise serializers.ValidationError({"substitute_teachers": "Only an admin can change a batch's substitute teachers."})
+            # The batch's own instructor is never also listed as its substitute.
+            instructor = attrs.get('instructor', getattr(self.instance, 'instructor', None))
+            substitutes = [u for u in dict.fromkeys(substitutes) if not instructor or u.pk != instructor.pk]
 
         # Phase 2: a non-admin teacher/mentor may only create/manage a batch
         # where THEY are the instructor -- has_object_permission never runs
@@ -974,6 +1035,8 @@ class LiveBatchSerializer(serializers.ModelSerializer):
             instance.clean()
         except django.core.exceptions.ValidationError as e:
             raise serializers.ValidationError(e.message_dict if hasattr(e, 'message_dict') else e.messages)
+        if substitutes is not None:
+            attrs['substitute_teachers'] = substitutes
         return attrs
 
 
@@ -1004,7 +1067,10 @@ class LiveBatchStudentSerializer(serializers.ModelSerializer):
             return False
         if user.is_superuser or user.is_staff:
             return True
-        return user.id in (obj.batch.instructor_id, obj.batch.mentor_id)
+        if user.id in (obj.batch.instructor_id, obj.batch.mentor_id):
+            return True
+        from courses.services.batch_teachers import is_batch_substitute
+        return is_batch_substitute(user, obj.batch)
 
     def get_student_name(self, obj):
         if not self._is_batch_staff(obj):
