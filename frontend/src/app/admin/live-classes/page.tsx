@@ -45,6 +45,7 @@ import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
+import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import { substituteOptions, substitutePayload, teacherName } from "@/lib/batchSubstitutes";
 
 // Phase 2: full scheduling/management UI for Admin, Teacher and Mentor --
@@ -135,7 +136,7 @@ const btnGhost = "px-4 py-2 text-zinc-400 hover:text-white text-sm";
 
 export default function LiveClassesPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [tab, setTab] = useState<"today" | "upcoming" | "history" | "cancelled" | "batches" | "settings">("upcoming");
+  const [tab, setTab] = useState<"upcoming" | "history" | "cancelled" | "batches" | "settings">("upcoming");
 
   // ---- Attendance Settings state ----
   const [globalAttendanceConfig, setGlobalAttendanceConfig] = useState<{
@@ -207,6 +208,25 @@ export default function LiveClassesPage() {
       return;
     }
     try {
+      if (tab === "upcoming") {
+        // One "Today & Upcoming" list: today's classes (incl. ones already held)
+        // and all upcoming/live classes.
+        const [todayRes, upRes] = await Promise.all([
+          authedFetch("/api/courses/live-classes/today/?page_size=100"),
+          authedFetch("/api/courses/live-classes/upcoming/?page_size=100"),
+        ]);
+        if (!todayRes.ok && !upRes.ok) {
+          setError("Failed to load live classes.");
+          return;
+        }
+        const rows = async (r: Response) => {
+          if (!r.ok) return [];
+          const d = await r.json();
+          return Array.isArray(d) ? d : d.results || [];
+        };
+        setClasses(mergeTodayAndUpcoming(await rows(todayRes), await rows(upRes)));
+        return;
+      }
       const path = tab === "cancelled"
         ? "/api/courses/live-classes/?status=CANCELLED&page_size=100"
         : `/api/courses/live-classes/${tab}/?page_size=100`;
@@ -1869,7 +1889,7 @@ export default function LiveClassesPage() {
       {/* Tabs and View Switcher */}
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <div className="flex gap-1.5 p-1 bg-[#0e0e12] border border-white/10 rounded-xl max-w-full overflow-x-auto shadow-inner">
-          {(["today", "upcoming", "history", "cancelled", "batches", ...(isFullAdmin ? (["settings"] as const) : [])] as const).map((t) => (
+          {(["upcoming", "history", "cancelled", "batches", ...(isFullAdmin ? (["settings"] as const) : [])] as const).map((t) => (
             <button
               key={t}
               onClick={() => {
@@ -1885,7 +1905,7 @@ export default function LiveClassesPage() {
               }`}
             >
               {t === "settings" && <Sliders className="w-3.5 h-3.5" />}
-              {t === "batches" ? `Batches (${safeBatches.length})` : t === "settings" ? "Attendance Settings" : t}
+              {t === "batches" ? `Batches (${safeBatches.length})` : t === "settings" ? "Attendance Settings" : t === "upcoming" ? "Today & Upcoming" : t}
             </button>
           ))}
         </div>
