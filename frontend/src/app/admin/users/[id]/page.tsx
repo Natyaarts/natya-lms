@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, Plus, Trash2, BookOpen, Users, DollarSign, Calendar, MessageSquare, Video, UserCircle } from "lucide-react";
+import { ChevronLeft, Plus, Trash2, BookOpen, Users, DollarSign, Calendar, MessageSquare, Video, UserCircle, MapPin } from "lucide-react";
 import StudentBillingSection from "@/components/admin/billing/StudentBillingSection";
 import CountrySelect from "@/components/CountrySelect";
 import AssignCourseModal, { type CatalogStatus } from "@/components/admin/AssignCourseModal";
@@ -547,7 +547,7 @@ export default function UserDetailPage() {
             {user.email && <span>{user.email} • </span>}
             {user.phone_number && <span>{user.phone_number} • </span>}
             {(user.state || user.district) && (
-              <span>📍 {[user.district, user.state].filter(Boolean).join(", ")}{user.pincode ? ` (${user.pincode})` : ''} • </span>
+              <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3 text-zinc-500" aria-hidden="true" />{[user.district, user.state].filter(Boolean).join(", ")}{user.pincode ? ` (${user.pincode})` : ''} • </span>
             )}
             <span>Joined {new Date(user.date_joined).toLocaleDateString()}</span>
             {user.parent_name && (
