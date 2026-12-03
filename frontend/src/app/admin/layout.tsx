@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import ChatUnreadPill from "@/components/chat/ChatUnreadPill";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 
 export default function AdminLayout({
@@ -140,6 +141,10 @@ export default function AdminLayout({
     videoProtection: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>,
   };
 
+  const exitIcon = (
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-500"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+  );
+
   // Role-aware navigation: Super Admin and Admin (is_staff) both get the
   // full admin surface -- Admin/Super Admin: full administrative access.
   // Teacher/Mentor get a narrower, scoped set of pages. Nav is a display
@@ -213,6 +218,7 @@ export default function AdminLayout({
             { name: "My Courses", href: "/admin/courses", icon: icons.courses },
             { name: "My Students", href: "/admin/students", icon: icons.users },
             { name: "Live Classes", href: "/admin/live-classes", icon: icons.liveClasses },
+            { name: "Chat", href: "/admin/messages", icon: icons.chat },
             { name: "Availability", href: "/admin/availability", icon: icons.availability },
             { name: "My Earnings", href: "/admin/my-earnings", icon: icons.payouts },
           ],
@@ -225,6 +231,7 @@ export default function AdminLayout({
           links: [
             { name: "My Students", href: "/admin/students", icon: icons.users },
             { name: "Live Classes", href: "/admin/live-classes", icon: icons.liveClasses },
+            { name: "Chat", href: "/admin/messages", icon: icons.chat },
             { name: "Availability", href: "/admin/availability", icon: icons.availability },
             { name: "Assigned Courses", href: "/admin/courses", icon: icons.courses },
             { name: "My Earnings", href: "/admin/my-earnings", icon: icons.payouts },
@@ -289,6 +296,7 @@ export default function AdminLayout({
                         {link.icon}
                       </div>
                       {link.name}
+                      {link.href === "/admin/messages" && <ChatUnreadPill />}
                     </Link>
                   );
                 })}
@@ -298,10 +306,18 @@ export default function AdminLayout({
         </nav>
         
         <div className="p-4 border-t border-white/5 bg-[#09090b]">
-          <Link href="/dashboard" onClick={() => setNavOpen(false)} className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition-all w-full">
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-500"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
-            Exit to App
-          </Link>
+          {isTeacher ? (
+            // A teacher has no student pages to go to: leaving means logging out to the login page.
+            <button type="button" onClick={handleLogout} className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition-all w-full text-left">
+              {exitIcon}
+              Exit to App
+            </button>
+          ) : (
+            <Link href="/dashboard" onClick={() => setNavOpen(false)} className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition-all w-full">
+              {exitIcon}
+              Exit to App
+            </Link>
+          )}
         </div>
       </div>
 

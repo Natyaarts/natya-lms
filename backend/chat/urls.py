@@ -8,6 +8,7 @@ from .views import (
     AdminMessageModerateView,
     AttachmentDownloadView,
     AttachmentPresignedUrlView,
+    ChatGroupsView,
     ChatRecipientsView,
     ConversationViewSet,
     MessageListCreateView,
@@ -62,6 +63,12 @@ urlpatterns = [
         'recipients/',
         ChatRecipientsView.as_view(),
         name='chat-recipients'
+    ),
+    # Class groups the signed-in teacher can open
+    path(
+        'groups/',
+        ChatGroupsView.as_view(),
+        name='chat-groups'
     ),
     path('', include(router.urls)),
 ]

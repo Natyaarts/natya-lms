@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 import { Download, Share, X } from "lucide-react";
 
 // Chromium's install event (not in the standard DOM typings).
@@ -12,6 +13,8 @@ interface BeforeInstallPromptEvent extends Event {
 
 const DISMISS_KEY = "natya_pwa_install_dismissed_at";
 const DISMISS_DAYS = 14;
+// The offer sits over the Send button there.
+const HIDDEN_ON = ["/chat", "/admin/messages"];
 
 function isStandalone() {
   return (
@@ -35,6 +38,7 @@ function recentlyDismissed() {
  * instructions on iOS Safari, which has no install prompt.
  */
 export default function PwaSetup() {
+  const pathname = usePathname();
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosHint, setShowIosHint] = useState(false);
 
@@ -80,7 +84,7 @@ export default function PwaSetup() {
     setInstallEvent(null);
   };
 
-  if (!installEvent && !showIosHint) return null;
+  if ((!installEvent && !showIosHint) || HIDDEN_ON.includes(pathname)) return null;
 
   return (
     <div

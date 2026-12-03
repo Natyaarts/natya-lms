@@ -14,3 +14,9 @@ class ChatMessageRateThrottle(UserRateThrottle):
 class ChatConversationRateThrottle(UserRateThrottle):
     """Per-user throttle on initiating conversations (POST /api/chat/conversations/)."""
     scope = 'chat_conversation'
+
+
+class ChatTeacherConversationRateThrottle(UserRateThrottle):
+    """Teachers, mentors and admins start chats with whole classes, so they get a higher limit."""
+    scope = 'chat_conversation_teacher'
+    rate = '200/hour'

@@ -3,7 +3,7 @@ import boto3
 from botocore.config import Config
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.http import FileResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -15,6 +15,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from users.models import AdminAuditLog
 
+from .groups import (
+    GROUP_TYPES,
+    batch_contacts,
+    can_access_conversation,
+    is_team_member,
+    open_batch_conversation,
+    sync_batch_conversation,
+    sync_user_groups,
+    teacher_groups,
+    unread_counts,
+)
 from .models import Conversation, ConversationParticipant, ConversationType, Message
 from .permissions import IsConversationParticipant
 from .serializers import (
@@ -25,7 +36,11 @@ from .serializers import (
     MessageSerializer,
 )
 from .tasks import send_chat_push_notification
-from .throttles import ChatConversationRateThrottle, ChatMessageRateThrottle
+from .throttles import (
+    ChatConversationRateThrottle,
+    ChatMessageRateThrottle,
+    ChatTeacherConversationRateThrottle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,15 +117,30 @@ class ConversationViewSet(viewsets.ModelViewSet):
 
     def get_throttles(self):
         if self.action == 'create':
+            if is_team_member(self.request.user):
+                return [ChatTeacherConversationRateThrottle()]
             return [ChatConversationRateThrottle()]
         return super().get_throttles()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Keep the user's class groups in step with the batches they are in now.
+        if self.action != 'create':
+            sync_user_groups(request.user)
 
     def get_queryset(self):
         user = self.request.user
         if not user.is_authenticated:
             return Conversation.objects.none()
 
-        qs = Conversation.objects.prefetch_related('participants__user', 'messages')
+        # A group can hold a whole class: only its teachers and the user's own row are loaded.
+        participants = ConversationParticipant.objects.select_related('user').filter(
+            Q(user=user)
+            | Q(user__is_teacher=True)
+            | Q(user__is_mentor=True)
+            | ~Q(conversation__conversation_type__in=GROUP_TYPES)
+        )
+        qs = Conversation.objects.prefetch_related(Prefetch('participants', queryset=participants))
         if (user.is_superuser or user.is_staff) and self.request.query_params.get('all') == 'true':
             return qs
 
@@ -123,7 +153,9 @@ class ConversationViewSet(viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
-        serializer = ConversationListSerializer(queryset, many=True, context={'request': request})
+        serializer = ConversationListSerializer(
+            queryset, many=True, context={'request': request, 'unread_counts': unread_counts(request.user)}
+        )
         return Response(serializer.data)
 
     def retrieve(self, request, *args, **kwargs):
@@ -167,21 +199,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
 
             elif c_type == ConversationType.BATCH_GROUP:
                 batch = data['batch_instance']
-                title = title or f"Batch: {batch.course.title}"
-                conversation, created = Conversation.objects.get_or_create(
-                    batch=batch,
-                    conversation_type=ConversationType.BATCH_GROUP,
-                    defaults={'created_by': user, 'title': title, 'course': batch.course}
-                )
-                if created:
-                    # Add instructor
-                    if batch.instructor:
-                        ConversationParticipant.objects.get_or_create(conversation=conversation, user=batch.instructor, is_admin=True)
-                    # Add creator if not instructor
-                    ConversationParticipant.objects.get_or_create(conversation=conversation, user=user)
-                    # Add all assigned students
-                    for student_rel in batch.students.select_related('student').all():
-                        ConversationParticipant.objects.get_or_create(conversation=conversation, user=student_rel.student)
+                conversation, created = open_batch_conversation(batch, user)
 
             elif c_type == ConversationType.COURSE_GROUP:
                 course = data['course_instance']
@@ -261,15 +279,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='unread-count')
     def unread_count(self, request):
-        user = request.user
-        participations = ConversationParticipant.objects.filter(user=user)
-
-        total_unread = 0
-        for p in participations:
-            qs = Message.objects.filter(conversation_id=p.conversation_id, is_deleted=False).exclude(sender=user)
-            if p.last_read_at:
-                qs = qs.filter(created_at__gt=p.last_read_at)
-            total_unread += qs.count()
+        total_unread = sum(unread_counts(request.user).values())
 
         return Response({
             "total_unread_count": total_unread,
@@ -297,7 +307,7 @@ class MessageListCreateView(APIView):
 
     def get_conversation(self, conversation_id, user):
         conversation = get_object_or_404(Conversation, pk=conversation_id)
-        if not (user.is_superuser or user.is_staff or conversation.participants.filter(user=user).exists()):
+        if not can_access_conversation(user, conversation):
             return None
         return conversation
 
@@ -315,7 +325,7 @@ class MessageListCreateView(APIView):
         qs = Message.objects.filter(
             conversation=conversation,
             is_deleted=False
-        ).select_related('sender').order_by('-id')
+        ).select_related('sender', 'conversation').order_by('-id')
 
         if before:
             try:
@@ -350,6 +360,8 @@ class MessageListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():
+            # New students get the message and its notification; removed ones do not.
+            sync_batch_conversation(conversation)
             message = serializer.save(sender=request.user, conversation=conversation)
 
             preview = message.content[:200] if message.content else f"[Attachment: {message.attachment_name}]"
@@ -387,7 +399,7 @@ class AttachmentPresignedUrlView(APIView):
             return Response({"detail": "This attachment is no longer available."}, status=status.HTTP_404_NOT_FOUND)
 
         conversation = message.conversation
-        is_authorized = is_admin or conversation.participants.filter(user=request.user).exists()
+        is_authorized = can_access_conversation(request.user, conversation)
 
         if not is_authorized:
             return Response(
@@ -425,7 +437,7 @@ class AttachmentDownloadView(APIView):
             return Response({"detail": "This attachment is no longer available."}, status=status.HTTP_404_NOT_FOUND)
 
         conversation = message.conversation
-        is_authorized = is_admin or conversation.participants.filter(user=request.user).exists()
+        is_authorized = can_access_conversation(request.user, conversation)
 
         if not is_authorized:
             return Response(
@@ -675,6 +687,14 @@ class AdminMessageModerateView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
+class ChatGroupsView(APIView):
+    """The live batches the signed-in teacher/mentor teaches, for starting class group chats."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        return Response(teacher_groups(request.user))
+
+
 class ChatRecipientsView(APIView):
     """
     Returns eligible 1-on-1 direct chat contacts for the authenticated user,
@@ -746,6 +766,14 @@ class ChatRecipientsView(APIView):
         is_mentor = getattr(user, 'is_mentor', False)
         is_teacher = getattr(user, 'is_teacher', False)
 
+        # Live batches: a teacher's batch students (here), a student's batch teachers (below).
+        # Same rule as can_initiate_direct_conversation, so these are not re-checked at the end.
+        batch_students, batch_teachers = batch_contacts(user)
+        batch_contact_ids = set()
+        for s in batch_students:
+            batch_contact_ids.add(s.pk)
+            recipients_map[s.pk] = _format_recipient(s, role_override='STUDENT')
+
         # 2. Mentor -> Assigned Active Students
         if is_mentor:
             active_mentorships = Mentorship.objects.filter(
@@ -807,13 +835,24 @@ class ChatRecipientsView(APIView):
                 if lt.pk not in recipients_map:
                     recipients_map[lt.pk] = _format_recipient(lt, role_override='TEACHER')
 
-        # Enforce can_initiate_direct_conversation validation on all candidates
+        # 5. Teachers of the student's live batches
+        for t in batch_teachers:
+            batch_contact_ids.add(t.pk)
+            if t.pk not in recipients_map:
+                recipients_map[t.pk] = _format_recipient(
+                    t, role_override='MENTOR' if t.is_mentor and not t.is_teacher else 'TEACHER'
+                )
+
+        # Enforce can_initiate_direct_conversation validation on all other candidates
         final_list = []
         candidate_users = User.objects.filter(pk__in=recipients_map.keys())
         user_by_id = {u.id: u for u in candidate_users}
         for r_id, r_data in recipients_map.items():
             candidate = user_by_id.get(r_id)
-            if candidate and can_initiate_direct_conversation(user, candidate)[0]:
+            if candidate and (
+                r_id in batch_contact_ids
+                or can_initiate_direct_conversation(user, candidate, check_batches=False)[0]
+            ):
                 final_list.append(r_data)
 
         # Sort: Mentors first, then alphabetically by display name

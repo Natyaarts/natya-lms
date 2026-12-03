@@ -2,7 +2,8 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import serializers
 
-from courses.models import Course, CourseInstructor, Enrollment, LiveBatch, LiveBatchStudent
+from courses.models import Course, CourseInstructor, Enrollment, LiveBatch
+from .groups import GROUP_TYPES, is_batch_chat_member, is_batch_chat_teacher, is_team_member
 from .models import Conversation, ConversationParticipant, ConversationType, Message
 from .permissions import can_initiate_direct_conversation
 from .validators import (
@@ -55,6 +56,22 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_has_attachment(self, obj):
         return bool(obj.attachment)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # In a group, students see classmates by name only (usernames can be phone numbers).
+        request = self.context.get('request')
+        viewer = getattr(request, 'user', None)
+        sender = data.get('sender')
+        if (
+            viewer is not None and sender
+            and instance.conversation.conversation_type in GROUP_TYPES
+            and sender['id'] != viewer.id
+            and not is_team_member(viewer)
+            and not (sender.get('is_teacher') or sender.get('is_mentor'))
+        ):
+            sender['username'] = sender.get('first_name') or 'Student'
+        return data
 
     def get_attachment_url(self, obj):
         if not obj.attachment:
@@ -113,10 +130,27 @@ class ConversationListSerializer(serializers.ModelSerializer):
             'other_participant',
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Students do not get the class list of a group: only its teachers and themselves.
+        request = self.context.get('request')
+        viewer = getattr(request, 'user', None)
+        if viewer is not None and instance.conversation_type in GROUP_TYPES and not is_team_member(viewer):
+            data['participants'] = [
+                p for p in data['participants']
+                if p['user']['id'] == viewer.id or p['user'].get('is_teacher') or p['user'].get('is_mentor')
+            ]
+        return data
+
     def get_unread_count(self, obj):
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
             return 0
+
+        # The list view counts them all at once.
+        counts = self.context.get('unread_counts')
+        if counts is not None:
+            return counts.get(obj.id, 0)
 
         # Find user's participant record
         participant = next(
@@ -190,11 +224,16 @@ class CreateConversationSerializer(serializers.Serializer):
             except LiveBatch.DoesNotExist:
                 raise serializers.ValidationError({"batch_id": "Live batch not found."})
 
-            # Check permissions: must be instructor, assigned student, or admin
-            is_instructor = batch.instructor_id == user.id
-            is_student_in_batch = LiveBatchStudent.objects.filter(batch=batch, student=user).exists()
-            if not (user.is_superuser or user.is_staff or is_instructor or is_student_in_batch):
+            # The batch's teachers and admins start the group; its students can open it once it exists.
+            is_admin = user.is_superuser or user.is_staff
+            if not (is_admin or is_batch_chat_member(user, batch)):
                 raise serializers.ValidationError({"detail": "You are not assigned to this live batch."})
+            if batch.batch_type != LiveBatch.BatchType.GROUP:
+                raise serializers.ValidationError({"detail": "This is a one-to-one class. Please message the student directly."})
+            if not (is_admin or is_batch_chat_teacher(user, batch)) and not Conversation.objects.filter(
+                batch=batch, conversation_type=ConversationType.BATCH_GROUP
+            ).exists():
+                raise serializers.ValidationError({"detail": "Your teacher has not started this class group yet."})
             attrs['batch_instance'] = batch
 
         elif c_type == ConversationType.COURSE_GROUP:

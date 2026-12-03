@@ -10,7 +10,11 @@ export interface UserMinimal {
   first_name: string;
   last_name: string;
   email: string;
-  role: 'STUDENT' | 'TEACHER' | 'MENTOR' | 'STAFF';
+  /** Sent with contacts; conversations and messages send the is_* flags instead. */
+  role?: 'STUDENT' | 'TEACHER' | 'MENTOR' | 'STAFF';
+  is_teacher?: boolean;
+  is_mentor?: boolean;
+  is_student?: boolean;
   profile_image_url?: string | null;
 }
 
@@ -25,7 +29,7 @@ export interface ConversationParticipant {
 
 export interface Conversation {
   id: number | string;
-  conversation_type: 'DIRECT' | 'COURSE' | 'BATCH' | 'SUPPORT';
+  conversation_type: 'DIRECT' | 'BATCH_GROUP' | 'COURSE_GROUP' | 'SUPPORT';
   title: string;
   course?: number | null;
   batch?: number | null;
@@ -52,6 +56,20 @@ export interface Message {
   attachment_url?: string | null;
   is_deleted: boolean;
   created_at: string;
+}
+
+/** One class the signed-in teacher teaches (GET /api/chat/groups/). */
+export interface ChatGroup {
+  batch_id: number;
+  course_id: number;
+  course_title: string;
+  /** The course title, plus the batch number when the course has more than one group. */
+  label: string;
+  /** False for a one-to-one class: its student is messaged directly. */
+  is_group: boolean;
+  student_count: number;
+  student_ids: number[];
+  conversation_id: string | null;
 }
 
 export interface MessageListResponse {
@@ -130,10 +148,12 @@ export async function fetchMessages(conversationId: number | string, before?: nu
   if (!res.ok) {
     throw new Error(`Failed to load messages: ${res.statusText}`);
   }
-  return res.json();
+  const data = await res.json();
+  // The server calls the "earlier messages" cursor next_cursor.
+  return { ...data, next_before: data.next_before ?? data.next_cursor ?? null };
 }
 
-export async function createDirectConversation(recipientId: number): Promise<Conversation> {
+async function createConversation(body: Record<string, unknown>): Promise<Conversation> {
   const csrf = getCsrfToken();
   const res = await fetch(`${API_BASE}/api/chat/conversations/`, {
     method: 'POST',
@@ -142,17 +162,40 @@ export async function createDirectConversation(recipientId: number): Promise<Con
       'Content-Type': 'application/json',
       ...(csrf ? { 'X-CSRFToken': csrf } : {}),
     },
-    body: JSON.stringify({
-      conversation_type: 'DIRECT',
-      recipient_id: recipientId,
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    const message = errorData.error || errorData.detail || errorData.recipient_id?.[0] || 'Could not start conversation';
+    const message =
+      errorData.error ||
+      errorData.detail ||
+      errorData.recipient_id?.[0] ||
+      errorData.batch_id?.[0] ||
+      'Could not start conversation';
     throw new Error(message);
   }
   return res.json();
+}
+
+export function createDirectConversation(recipientId: number): Promise<Conversation> {
+  return createConversation({ conversation_type: 'DIRECT', recipient_id: recipientId });
+}
+
+/** Opens the class's one group chat, creating it the first time. */
+export function openClassGroup(batchId: number): Promise<Conversation> {
+  return createConversation({ conversation_type: 'BATCH_GROUP', batch_id: batchId });
+}
+
+export async function fetchChatGroups(): Promise<ChatGroup[]> {
+  const res = await fetch(`${API_BASE}/api/chat/groups/`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to load class groups (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 export function sendMessageWithProgress(

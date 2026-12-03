@@ -3,6 +3,8 @@ from rest_framework import permissions
 from courses.models import CourseInstructor, Enrollment, LiveBatch, LiveBatchStudent
 from users.models import Mentorship
 
+from .groups import can_access_conversation, shares_batch
+
 
 class IsConversationParticipant(permissions.BasePermission):
     """
@@ -23,16 +25,16 @@ class IsConversationParticipant(permissions.BasePermission):
 
         # Check if obj is a Conversation
         if hasattr(obj, 'participants'):
-            return obj.participants.filter(user=request.user).exists()
+            return can_access_conversation(request.user, obj)
 
         # Check if obj is a Message
         if hasattr(obj, 'conversation'):
-            return obj.conversation.participants.filter(user=request.user).exists()
+            return can_access_conversation(request.user, obj.conversation)
 
         return False
 
 
-def can_initiate_direct_conversation(sender, recipient):
+def can_initiate_direct_conversation(sender, recipient, check_batches=True):
     """
     Validates whether sender is permitted to initiate a 1-on-1 direct conversation with recipient:
     1. SuperAdmin / Staff can message anyone.
@@ -40,7 +42,8 @@ def can_initiate_direct_conversation(sender, recipient):
     3. Student <-> Mentor: Permitted if an ACTIVE Mentorship exists between them.
     4. Student <-> Teacher: Permitted if the student is actively enrolled in a course taught by the teacher.
     5. Teacher/Mentor <-> Student: Permitted if the teacher teaches a course the student is enrolled in or is their mentor.
-    6. Random Student <-> Student: Disallowed by policy to protect student safety.
+    6. Live batch: a batch's instructor, mentor or substitute teachers and its students, either direction.
+    7. Random Student <-> Student: Disallowed by policy to protect student safety.
     """
     if sender.id == recipient.id:
         return False, "Cannot create a conversation with yourself."
@@ -76,6 +79,10 @@ def can_initiate_direct_conversation(sender, recipient):
         ).exists()
         if has_shared_course:
             return True, None
+
+    # Live batch teacher <-> student of that batch
+    if check_batches and shares_batch(sender, recipient):
+        return True, None
 
     # Student to student disallowed
     if getattr(sender, 'is_student', False) and getattr(recipient, 'is_student', False):
