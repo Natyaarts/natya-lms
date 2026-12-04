@@ -17,6 +17,7 @@ export const COUNTRIES: Country[] = [
   { name: 'Bangladesh', iso2: 'BD', dialCode: '+880' },
   { name: 'Belgium', iso2: 'BE', dialCode: '+32' },
   { name: 'Bhutan', iso2: 'BT', dialCode: '+975' },
+  { name: 'Botswana', iso2: 'BW', dialCode: '+267' },
   { name: 'Brazil', iso2: 'BR', dialCode: '+55' },
   { name: 'Canada', iso2: 'CA', dialCode: '+1' },
   { name: 'China', iso2: 'CN', dialCode: '+86' },

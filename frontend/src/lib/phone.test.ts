@@ -8,6 +8,13 @@ describe("country list", () => {
     expect(COUNTRIES).toContainEqual({ name: "Ireland", iso: "IE", code: "+353" });
   });
 
+  it("includes Botswana, found by name or by typing 267", () => {
+    expect(COUNTRIES).toContainEqual({ name: "Botswana", iso: "BW", code: "+267" });
+    expect(joinPhone("+267", "71 234 567")).toBe("+26771234567");
+    expect(joinPhone("+267", "26771234567")).toBe("+26771234567");
+    expect(splitPhone("+26771234567")).toEqual({ code: "+267", national: "71234567" });
+  });
+
   it("has unique ISO codes", () => {
     const isos = COUNTRIES.map((c) => c.iso);
     expect(new Set(isos).size).toBe(isos.length);
