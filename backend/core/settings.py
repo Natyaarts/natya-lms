@@ -998,6 +998,13 @@ APP_REVIEW_ENABLED = os.environ.get('APP_REVIEW_ENABLED', 'False').strip().lower
 APP_REVIEW_PHONE_NUMBER = os.environ.get('APP_REVIEW_PHONE_NUMBER', '').strip()
 APP_REVIEW_STATIC_OTP = os.environ.get('APP_REVIEW_STATIC_OTP', '').strip()
 
+# Internal-testing account impersonation (users/views.py ImpersonateView):
+# lets a superuser open a session AS a non-admin user, to see the site as they
+# do. Disabled by default -- the endpoints refuse every request unless this is
+# explicitly switched on in the server environment. Never changes how real
+# users log in, and a superuser can never impersonate another staff/superuser.
+IMPERSONATION_ENABLED = os.environ.get('IMPERSONATION_ENABLED', 'False').strip().lower() in ('true', '1')
+
 # ---------------------------------------------------------------------------
 # Apple In-App Purchase (StoreKit 2) Configuration
 # ---------------------------------------------------------------------------

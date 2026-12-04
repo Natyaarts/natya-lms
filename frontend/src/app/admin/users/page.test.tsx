@@ -6,6 +6,12 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+// These tests don't exercise impersonation; a plain non-superuser keeps the
+// "Log in as" control hidden and makes useAuth safe without an AuthProvider.
+vi.mock("@/context/AuthContext", () => ({
+  useAuth: () => ({ user: { id: 1, is_superuser: false, impersonation_enabled: false } }),
+}));
+
 // Synthetic data only.
 describe("Admin users: Add New Student / Teacher", () => {
   let fetchMock: ReturnType<typeof vi.fn>;

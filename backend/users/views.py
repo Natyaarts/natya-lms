@@ -462,6 +462,136 @@ class VerifyOTPView(APIView):
         return response
 
 
+# ---------------------------------------------------------------------------
+# Internal-testing account impersonation.
+#
+# A superuser can open a session AS a chosen non-admin user (e.g. a student),
+# to see the site exactly as they do. This never touches the OTP/login path
+# real users go through: it issues the target's own normal JWT cookies, stamped
+# with an `impersonator_id` claim so the admin session can be handed back.
+# While impersonating, the session has the target's privileges only -- no admin
+# rights. The whole feature is gated by settings.IMPERSONATION_ENABLED (off by
+# default), and a superuser can never impersonate another staff/superuser.
+# ---------------------------------------------------------------------------
+
+def _login_cookie_keys():
+    rest_auth = getattr(settings, 'REST_AUTH', {})
+    return (
+        rest_auth.get('JWT_AUTH_COOKIE', 'natya-auth'),
+        rest_auth.get('JWT_AUTH_REFRESH_COOKIE', 'natya-refresh'),
+    )
+
+
+def _set_login_cookies(response, refresh):
+    """Set the same JWT access/refresh cookies the normal OTP login sets."""
+    access_key, refresh_key = _login_cookie_keys()
+    cookie_domain = getattr(settings, 'COOKIE_DOMAIN', None)
+    response.set_cookie(access_key, str(refresh.access_token), httponly=True, samesite='None', secure=True, domain=cookie_domain)
+    response.set_cookie(refresh_key, str(refresh), httponly=True, samesite='None', secure=True, domain=cookie_domain)
+
+
+def _display_name(user):
+    return (f"{user.first_name} {user.last_name}".strip() or user.username)
+
+
+def _impersonator_id_from_request(request):
+    """The impersonator's user id stamped in the caller's JWT, when this is an impersonated session (else None)."""
+    payload = getattr(getattr(request, 'auth', None), 'payload', None)
+    if isinstance(payload, dict):
+        value = payload.get('impersonator_id')
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+class ImpersonateView(APIView):
+    """
+    POST /api/users/impersonate/  (body: {"user_id": <id>})
+
+    Superuser-only, and only when settings.IMPERSONATION_ENABLED is on. Starts
+    a session as the given non-admin, active user by issuing that user's normal
+    JWT cookies with an `impersonator_id` claim. Refuses to target any staff or
+    superuser account, or the caller's own. Every start is written to
+    AdminAuditLog.
+    """
+    authentication_classes = [JWTCookieAuthentication, SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not getattr(settings, 'IMPERSONATION_ENABLED', False):
+            return Response({"error": "Account impersonation is not enabled."}, status=status.HTTP_403_FORBIDDEN)
+        if not request.user.is_superuser:
+            return Response({"error": "Only a superuser can view as another user."}, status=status.HTTP_403_FORBIDDEN)
+        if _impersonator_id_from_request(request) is not None:
+            return Response({"error": "You are already viewing as another user. Exit first."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            target_id = int(request.data.get('user_id'))
+        except (TypeError, ValueError):
+            return Response({"error": "A user_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if target_id == request.user.id:
+            return Response({"error": "That is your own account."}, status=status.HTTP_400_BAD_REQUEST)
+
+        target = User.objects.filter(id=target_id, is_active=True).first()
+        if target is None:
+            return Response({"error": "No such active user."}, status=status.HTTP_404_NOT_FOUND)
+        if target.is_staff or target.is_superuser:
+            return Response({"error": "You can only view as a non-admin account."}, status=status.HTTP_403_FORBIDDEN)
+
+        from .models import AdminAuditLog
+        AdminAuditLog.record(
+            actor=request.user, action='IMPERSONATION_START', target_type='User', target_id=target.id,
+            description=f"{request.user.username} started viewing as {target.username} (internal testing).",
+            metadata={"impersonator_id": request.user.id, "target_id": target.id},
+        )
+
+        refresh = RefreshToken.for_user(target)
+        refresh['impersonator_id'] = request.user.id
+        response = Response({"message": "ok", "user_id": target.id, "name": _display_name(target)})
+        _set_login_cookies(response, refresh)
+        return response
+
+
+class StopImpersonationView(APIView):
+    """
+    POST /api/users/impersonate/stop/
+
+    Ends an impersonated session and restores the original superuser's session.
+    Reads the `impersonator_id` claim from the caller's JWT; if that admin is
+    gone or no longer a superuser, the session is simply ended instead.
+    """
+    authentication_classes = [JWTCookieAuthentication, SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        impersonator_id = _impersonator_id_from_request(request)
+        if impersonator_id is None:
+            return Response({"error": "You are not viewing as another user."}, status=status.HTTP_400_BAD_REQUEST)
+
+        admin = User.objects.filter(id=impersonator_id, is_active=True, is_superuser=True).first()
+        if admin is None:
+            access_key, refresh_key = _login_cookie_keys()
+            cookie_domain = getattr(settings, 'COOKIE_DOMAIN', None)
+            response = Response({"message": "ended"})
+            response.delete_cookie(access_key, domain=cookie_domain)
+            response.delete_cookie(refresh_key, domain=cookie_domain)
+            return response
+
+        from .models import AdminAuditLog
+        AdminAuditLog.record(
+            actor=admin, action='IMPERSONATION_STOP', target_type='User', target_id=request.user.id,
+            description=f"{admin.username} stopped viewing as {request.user.username}.",
+            metadata={"impersonator_id": admin.id, "target_id": request.user.id},
+        )
+        refresh = RefreshToken.for_user(admin)
+        response = Response({"message": "restored", "user_id": admin.id})
+        _set_login_cookies(response, refresh)
+        return response
+
+
 class RequestAccountDeletionOTPView(APIView):
     """
     Stage 2D Step 2B: Initiates re-authentication for account deletion by dispatching
@@ -1429,6 +1559,16 @@ class CurrentUserView(APIView):
                     "email": m_user.email,
                 }
 
+        # Internal-testing impersonation state: whether this session is an
+        # admin viewing AS this user, and (for a superuser) whether the
+        # "view as" feature is switched on at all.
+        impersonator = None
+        impersonator_id = _impersonator_id_from_request(request)
+        if impersonator_id is not None:
+            admin_user = User.objects.filter(id=impersonator_id).first()
+            if admin_user:
+                impersonator = {"id": admin_user.id, "name": _display_name(admin_user)}
+
         return Response({
             "id": request.user.id,
             "username": request.user.username,
@@ -1450,6 +1590,11 @@ class CurrentUserView(APIView):
             "is_admin": bool(request.user.is_staff and not request.user.is_superuser),
             "is_onboarded": request.user.is_profile_complete,
             "mentor": mentor_data,
+            # Only a superuser is told the feature is on, so the "view as"
+            # control never surfaces for anyone who couldn't use it.
+            "impersonation_enabled": bool(getattr(settings, 'IMPERSONATION_ENABLED', False)) and request.user.is_superuser,
+            "impersonated": impersonator is not None,
+            "impersonator": impersonator,
         })
 
 

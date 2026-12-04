@@ -4,6 +4,7 @@ import "./globals.css";
 import "./theme-light.css";
 import { AuthProvider } from "@/context/AuthContext";
 import AppHeader from "@/components/navigation/AppHeader";
+import ImpersonationBanner from "@/components/ImpersonationBanner";
 import PwaSetup from "@/components/pwa/PwaSetup";
 import { THEME_INIT_SCRIPT } from "@/components/theme/theme-init";
 
@@ -50,6 +51,7 @@ export default function RootLayout({
           <div className="flex-1 flex flex-col">
             {children}
           </div>
+          <ImpersonationBanner />
           <PwaSetup />
         </AuthProvider>
       </body>

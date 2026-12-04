@@ -21,6 +21,12 @@ export interface User {
   district?: string;
   pincode?: string;
   onboarding_data?: Record<string, any>;
+  // Internal-testing impersonation (see ImpersonationBanner): whether the
+  // "view as" feature is on for this superuser, and whether this very
+  // session is an admin viewing AS this user.
+  impersonation_enabled?: boolean;
+  impersonated?: boolean;
+  impersonator?: { id: number; name: string } | null;
 }
 
 interface AuthContextType {

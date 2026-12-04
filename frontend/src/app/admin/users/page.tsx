@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Plus, X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, Eye } from "lucide-react";
+import { Search, Plus, X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, Eye, LogIn } from "lucide-react";
 import CountrySelect from "@/components/CountrySelect";
 import { joinPhone } from "@/lib/phone";
+import { useAuth } from "@/context/AuthContext";
 
 // Add User form styling (shared by its fields).
 const INPUT_CLASS =
@@ -65,7 +66,11 @@ function buildPageItems(currentPage: number, totalPages: number): (number | "ell
 
 export default function AdminUsers() {
   const router = useRouter();
-  
+  const { user: currentAdmin } = useAuth();
+  // "Log in as" is shown only to a superuser, and only when the internal-
+  // testing switch is on (the backend tells us via /api/users/me/).
+  const canImpersonate = !!(currentAdmin?.is_superuser && currentAdmin?.impersonation_enabled);
+
   // Data State
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -207,6 +212,32 @@ export default function AdminUsers() {
       }
     } catch (err) {
       console.error("Failed to toggle status", err);
+    }
+  };
+
+  // Internal testing: open a session AS this student to see the site as they do.
+  const handleImpersonate = async (u: { id: number; username: string; first_name?: string; last_name?: string }, e: React.MouseEvent) => {
+    e.stopPropagation(); // don't also open the row's detail page
+    const name = `${u.first_name || u.username} ${u.last_name || ""}`.trim();
+    if (!window.confirm(`Log in as ${name} for testing?\n\nYou'll see the whole site as this student until you choose "Exit to my account".`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/users/impersonate/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": getCsrfToken() },
+        body: JSON.stringify({ user_id: u.id }),
+        credentials: "include",
+      });
+      if (res.ok) {
+        window.location.href = "/dashboard"; // reload as the student
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || "Could not start viewing as this student.");
+      }
+    } catch (err) {
+      console.error("Impersonation failed", err);
+      alert("Could not start viewing as this student.");
     }
   };
 
@@ -553,15 +584,26 @@ export default function AdminUsers() {
                       </button>
                     </td>
 
-                    {/* Eye Details Link */}
+                    {/* Actions */}
                     <td className="p-4 text-center" onClick={e => e.stopPropagation()}>
-                      <button
-                        onClick={() => router.push(`/admin/users/${user.id}`)}
-                        className="p-2 bg-white/5 border border-white/10 hover:border-white/20 rounded-xl transition-colors inline-flex items-center justify-center"
-                        title="View detailed dashboard"
-                      >
-                        <Eye className="w-4 h-4 text-zinc-400 hover:text-white" />
-                      </button>
+                      <div className="inline-flex items-center gap-2">
+                        {canImpersonate && activeTab === 'students' && (
+                          <button
+                            onClick={(e) => handleImpersonate(user, e)}
+                            className="p-2 bg-amber-500/10 border border-amber-500/30 hover:border-amber-500/60 rounded-xl transition-colors inline-flex items-center justify-center"
+                            title="Log in as this student (internal testing)"
+                          >
+                            <LogIn className="w-4 h-4 text-amber-400" />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => router.push(`/admin/users/${user.id}`)}
+                          className="p-2 bg-white/5 border border-white/10 hover:border-white/20 rounded-xl transition-colors inline-flex items-center justify-center"
+                          title="View detailed dashboard"
+                        >
+                          <Eye className="w-4 h-4 text-zinc-400 hover:text-white" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

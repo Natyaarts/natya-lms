@@ -6,7 +6,8 @@ from .views import (
     OnboardingFieldsView, SaveProfileView, MobileGoogleLoginView, OnboardingFieldViewSet,
     MentorshipViewSet, MyStudentsView, MyTeacherProfileView, MyMentorProfileView,
     AdminAuditLogListView, RequestAccountDeletionOTPView, VerifyAccountDeletionOTPView,
-    AccountDeletionStatusView, CancelAccountDeletionRequestView, WatermarkLookupView
+    AccountDeletionStatusView, CancelAccountDeletionRequestView, WatermarkLookupView,
+    ImpersonateView, StopImpersonationView
 )
 
 router = DefaultRouter()
@@ -24,6 +25,8 @@ urlpatterns = [
     path('admin-stats/', AdminStatsView.as_view(), name='admin-stats'),
     path('admin/audit-logs/', AdminAuditLogListView.as_view(), name='admin-audit-logs'),
     path('lookup-watermark/', WatermarkLookupView.as_view(), name='lookup-watermark'),
+    path('impersonate/', ImpersonateView.as_view(), name='impersonate'),
+    path('impersonate/stop/', StopImpersonationView.as_view(), name='impersonate-stop'),
     path('me/', CurrentUserView.as_view(), name='current-user'),
     path('me/students/', MyStudentsView.as_view(), name='my-students'),
     path('me/teacher-profile/', MyTeacherProfileView.as_view(), name='my-teacher-profile'),
