@@ -92,6 +92,40 @@ export function summarizeUpcoming(classes: ClassRow[]): Map<number, UpcomingInfo
   return byBatch;
 }
 
+/** One row per batch from /api/courses/live-classes/upcoming-by-batch/. */
+export interface BatchUpcomingRow {
+  batch: number;
+  upcoming_count: number;
+  next: ClassRow | null;
+}
+
+export function upcomingFromBatchSummary(rows: BatchUpcomingRow[]): Map<number, UpcomingInfo> {
+  const byBatch = new Map<number, UpcomingInfo>();
+  for (const r of rows) {
+    if (r?.batch == null) continue;
+    byBatch.set(r.batch, { count: Number(r.upcoming_count) || 0, next: r.next ?? null });
+  }
+  return byBatch;
+}
+
+/**
+ * Each batch's next class and number of upcoming classes, in one request.
+ * If the API doesn't have that endpoint yet (the website can go live a few
+ * minutes before the API), falls back to paging through every upcoming class.
+ */
+export async function loadUpcomingByBatch(
+  fetcher: (path: string) => Promise<Response>,
+): Promise<Map<number, UpcomingInfo>> {
+  const res = await fetcher("/api/courses/live-classes/upcoming-by-batch/");
+  if (res.ok) {
+    const data = await res.json();
+    if (Array.isArray(data)) return upcomingFromBatchSummary(data as BatchUpcomingRow[]);
+  } else if (res.status !== 404) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return summarizeUpcoming(await fetchAllPages<ClassRow>(fetcher, "/api/courses/live-classes/upcoming/?page_size=100"));
+}
+
 export interface GroupUpcoming<B extends BatchRow = BatchRow> {
   count: number;
   next: ClassRow | null;

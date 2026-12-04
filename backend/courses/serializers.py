@@ -609,7 +609,27 @@ class LiveClassSerializer(serializers.ModelSerializer):
     effective_min_attendance_percentage = serializers.SerializerMethodField(read_only=True)
 
     def get_effective_min_attendance_percentage(self, obj):
+        # The view puts the (global) setting in the context once per request;
+        # reading it per row cost one query for every class in a list.
+        default_pct = self.context.get('default_min_attendance_percentage')
+        if default_pct is not None:
+            return default_pct
         return obj.get_effective_min_attendance_percentage()
+
+    def _student_entitlements(self, user):
+        """
+        (batch ids the student is in, course ids they are enrolled in), looked up
+        once per response and shared by every row of a list -- not two queries
+        per class.
+        """
+        cache = self.context.setdefault('_student_entitlements', {})
+        if user.pk not in cache:
+            from courses.models import LiveBatchStudent, Enrollment
+            cache[user.pk] = (
+                set(LiveBatchStudent.objects.filter(student=user).values_list('batch_id', flat=True)),
+                set(Enrollment.objects.filter(user=user).values_list('course_id', flat=True)),
+            )
+        return cache[user.pk]
 
     class Meta:
         model = LiveClass
@@ -847,11 +867,11 @@ class LiveClassSerializer(serializers.ModelSerializer):
                 # they are enrolled in. Without the enrolment arm, a batchless
                 # class appeared in the student's list with no Join link, even
                 # though join_class already permits enrolled students to join it.
-                from courses.models import LiveBatchStudent, Enrollment
-                if instance.batch:
-                    entitled = LiveBatchStudent.objects.filter(batch=instance.batch, student=user).exists()
-                elif instance.course:
-                    entitled = Enrollment.objects.filter(course=instance.course, user=user).exists()
+                batch_ids, course_ids = self._student_entitlements(user)
+                if instance.batch_id:
+                    entitled = instance.batch_id in batch_ids
+                elif instance.course_id:
+                    entitled = instance.course_id in course_ids
                 else:
                     entitled = False
                 if not entitled:

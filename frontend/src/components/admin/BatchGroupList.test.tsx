@@ -39,9 +39,19 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 let fail: { upcoming: boolean; classes: boolean; students: boolean };
+// Whether the API has the one-request per-batch summary (older API: 404).
+let serveSummary = false;
+const SUMMARY = [21, 33, 40].map((batch) => {
+  const rows = UPCOMING.filter((c) => c.batch === batch);
+  return { batch, upcoming_count: rows.length, next: rows[0] };
+});
 const makeFetcher = () =>
   vi.fn(async (path: string) => {
     const url = new URL(path, "http://api");
+    if (url.pathname === "/api/courses/live-classes/upcoming-by-batch/") {
+      if (!serveSummary) return json({ detail: "Not found." }, 404);
+      return fail.upcoming ? json({}, 500) : json(SUMMARY);
+    }
     if (url.pathname === "/api/courses/live-classes/upcoming/") {
       return fail.upcoming ? json({}, 500) : json({ count: UPCOMING.length, next: null, results: UPCOMING });
     }
@@ -85,6 +95,19 @@ const calls = (props: { fetcher: unknown }) => (props.fetcher as ReturnType<type
 describe("BatchGroupList (course headings + independent batch rows)", () => {
   beforeEach(() => {
     fail = { upcoming: false, classes: false, students: false };
+    serveSummary = false;
+  });
+
+  it("gets next class and counts in one request when the API has the per-batch summary", async () => {
+    serveSummary = true;
+    const { props } = setup();
+    await waitFor(() => expect(row(21)).toHaveTextContent("Wed, 2 Dec 2099 · 6:00 PM – 7:00 PM"));
+    expect(within(row(21)).getByText("Scheduled").nextSibling).toHaveTextContent("2");
+    expect(row(33)).toHaveTextContent("Sat, 5 Dec 2099 · 10:00 AM – 11:00 AM");
+    expect(row(12)).toHaveTextContent("No upcoming class");
+    // Not one request per 100 upcoming classes any more.
+    expect(calls(props).filter((p) => p.includes("/live-classes/upcoming/"))).toEqual([]);
+    expect(calls(props).filter((p) => p.includes("/upcoming-by-batch/"))).toHaveLength(1);
   });
 
   it("shows the course as a heading with an explicit batch count, not as a batch", () => {

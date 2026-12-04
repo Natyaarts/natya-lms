@@ -17,6 +17,13 @@ from courses.services.zoom import ZoomService
 
 logger = logging.getLogger(__name__)
 
+# S3 clients used only to sign recording links (signing is local, no network
+# call). Building a new client for every recording made the class lists slow
+# (about 10-40 ms each, for every recording on the page), so one is reused per
+# process. Keyed on the settings and on boto3.client, so a changed setting or a
+# test's mocked boto3.client gets its own client. boto3 clients are thread-safe.
+_PRESIGN_CLIENTS = {}
+
 
 class WorkerOwnershipLostError(Exception):
     """Raised when a Celery worker detects that it has lost ownership of the event lease."""
@@ -557,6 +564,20 @@ class ZoomRecordingService:
             return f"{media_url.rstrip('/')}/{s3_key}"
 
     @classmethod
+    def _get_presign_client(cls):
+        key = (
+            getattr(settings, 'AWS_S3_REGION_NAME', 'ap-south-1') or 'ap-south-1',
+            getattr(settings, 'AWS_ACCESS_KEY_ID', None),
+            getattr(settings, 'AWS_SECRET_ACCESS_KEY', None),
+            boto3.client,
+        )
+        client = _PRESIGN_CLIENTS.get(key)
+        if client is None:
+            client = cls.get_s3_client()
+            _PRESIGN_CLIENTS[key] = client
+        return client
+
+    @classmethod
     def generate_presigned_download_url(cls, s3_url, expires_in=86400):
         """
         Takes an S3 URL like https://bucket.s3.region.amazonaws.com/recordings/...
@@ -573,7 +594,7 @@ class ZoomRecordingService:
             return s3_url
         s3_key = match.group(1)
         try:
-            s3_client = cls.get_s3_client()
+            s3_client = cls._get_presign_client()
             return s3_client.generate_presigned_url(
                 'get_object',
                 Params={'Bucket': bucket_name, 'Key': s3_key},

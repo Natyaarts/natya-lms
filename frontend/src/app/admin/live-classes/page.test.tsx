@@ -47,6 +47,10 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
       if (students && method === "GET") return json(STUDENTS[students[1]] || []);
       if (path.startsWith("/api/courses/live-batches/") && method === "DELETE") return new Response(null, { status: 204 });
       if (path === "/api/courses/live-classes/upcoming/") return json({ count: UPCOMING.length, next: null, results: UPCOMING });
+      if (path === "/api/courses/live-classes/upcoming-by-batch/") {
+        // One upcoming class per batch in this data, so each is its batch's next.
+        return json(UPCOMING.map((c) => ({ batch: c.batch, upcoming_count: 1, next: c })));
+      }
       if (path === "/api/courses/live-classes/") {
         const rows = BY_BATCH[url.searchParams.get("batch") || ""] || [];
         return json({ count: rows.length, next: null, results: rows });

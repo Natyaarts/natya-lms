@@ -8,9 +8,9 @@ import {
   fetchAllPages,
   groupUpcoming,
   instructorLabel,
+  loadUpcomingByBatch,
   mentorLabel,
   splitClasses,
-  summarizeUpcoming,
   timeRange,
   type BatchGroup,
   type BatchRow,
@@ -134,9 +134,9 @@ export default function BatchGroupList<B extends BatchRow, C extends ClassRow>({
 
   useEffect(() => {
     let cancelled = false;
-    fetchAllPages<ClassRow>(fetcherRef.current, "/api/courses/live-classes/upcoming/?page_size=100")
-      .then((rows) => {
-        if (!cancelled) setSummary({ token: refreshToken, retry: summaryRetry, map: summarizeUpcoming(rows), error: false });
+    loadUpcomingByBatch(fetcherRef.current)
+      .then((map) => {
+        if (!cancelled) setSummary({ token: refreshToken, retry: summaryRetry, map, error: false });
       })
       .catch(() => {
         if (!cancelled) setSummary((prev) => ({ token: refreshToken, retry: summaryRetry, map: prev.map, error: true }));

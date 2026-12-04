@@ -1852,7 +1852,10 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             if paused_ids:
                 queryset = queryset.exclude(course_id__in=paused_ids).exclude(batch__course_id__in=paused_ids)
 
-        queryset = queryset.annotate(batch_student_count=Count('batch__students', distinct=True))
+        # Students per batch, for the serialized lists (not needed by the
+        # compact per-batch summary, where it would only slow the query).
+        if self.action != 'upcoming_by_batch':
+            queryset = queryset.annotate(batch_student_count=Count('batch__students', distinct=True))
 
         # Filter by course
         course_id = self.request.query_params.get('course')
@@ -3019,6 +3022,59 @@ class LiveClassViewSet(viewsets.ModelViewSet):
 
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['get'], url_path='upcoming-by-batch')
+    def upcoming_by_batch(self, request):
+        """
+        For the admin Batches tab: every batch's next upcoming class and how
+        many upcoming classes it has, in one small response. The tab used to
+        page through every upcoming class, 100 at a time and one request after
+        another, just to work this out.
+
+        Same classes as `upcoming` (live, or scheduled from now on), scoped by
+        get_queryset like every other list. Only display fields: no meeting or
+        host links.
+        """
+        from rest_framework import serializers as drf_serializers
+        now = timezone.now()
+        queryset = self.filter_queryset(self.get_queryset()).filter(batch__isnull=False).filter(
+            Q(status=LiveClass.ClassStatus.SCHEDULED, scheduled_start__gte=now) |
+            Q(status=LiveClass.ClassStatus.LIVE)
+        )
+        # Sorted here, not in SQL: the teacher/student lists use DISTINCT, and
+        # Postgres rejects ORDER BY on columns outside a DISTINCT select list.
+        rows = sorted(
+            queryset.prefetch_related(None).order_by().values_list('batch_id', 'scheduled_start', 'id')
+        )
+        counts, next_ids = {}, {}
+        for batch_id, _start, class_id in rows:
+            if batch_id not in counts:
+                counts[batch_id] = 0
+                next_ids[batch_id] = class_id
+            counts[batch_id] += 1
+
+        def person(u):
+            return (u.get_full_name() or u.username) if u else ""
+
+        as_datetime = drf_serializers.DateTimeField().to_representation
+        results = []
+        next_classes = LiveClass.objects.filter(pk__in=next_ids.values()).select_related('instructor', 'batch__instructor')
+        for lc in next_classes:
+            results.append({
+                'batch': lc.batch_id,
+                'upcoming_count': counts[lc.batch_id],
+                'next': {
+                    'id': lc.id,
+                    'batch': lc.batch_id,
+                    'title': lc.title,
+                    'scheduled_start': as_datetime(lc.scheduled_start),
+                    'duration_minutes': lc.duration_minutes,
+                    'status': lc.status,
+                    'instructor_name': person(lc.instructor) or person(lc.batch.instructor),
+                },
+            })
+        results.sort(key=lambda r: r['batch'])
+        return Response(results)
 
     @action(detail=False, methods=['get'])
     def history(self, request):
