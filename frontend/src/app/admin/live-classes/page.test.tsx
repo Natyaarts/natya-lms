@@ -135,6 +135,18 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
     expect(await within(row(40)).findByText(/No students in this batch, so no student can see or join/)).toBeInTheDocument();
   });
 
+  it("Manage Students opens the batch box straight on its students", async () => {
+    await openBatchesTab();
+    fireEvent.click(within(row(21)).getByRole("button", { name: /Manage Students/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Batch #21" });
+    expect(within(dialog).getByRole("tab", { name: /Students/ })).toHaveAttribute("aria-selected", "true");
+    const members = within(dialog).getByRole("region", { name: "Students in this batch" });
+    expect(await within(members).findByText("Anu K")).toBeInTheDocument();
+    expect(within(members).getByText("Bala R")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Batch #21" })).not.toBeInTheDocument();
+  });
+
   it("clicking a batch shows only that batch's students and classes; its window and delete still work", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     await openBatchesTab();

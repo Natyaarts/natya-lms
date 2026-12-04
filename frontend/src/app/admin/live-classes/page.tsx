@@ -43,11 +43,11 @@ import MonthCalendar from "@/components/live-classes/MonthCalendar";
 import TimeInput12h, { formatTime12h } from "@/components/live-classes/TimeInput12h";
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
+import BatchManageModal, { type BatchTab } from "@/components/admin/BatchManageModal";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
 import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
-import { substituteOptions, substitutePayload, teacherName } from "@/lib/batchSubstitutes";
 
 // Phase 2: full scheduling/management UI for Admin, Teacher and Mentor --
 // the backend (LiveClassViewSet/LiveBatchViewSet) already scopes data and
@@ -331,15 +331,6 @@ export default function LiveClassesPage() {
   const [batchMentorFilter, setBatchMentorFilter] = useState<string>("ALL");
   const [batchInstructorFilter, setBatchInstructorFilter] = useState<string>("ALL");
   const [batchTypeFilter, setBatchTypeFilter] = useState<string>("ALL");
-  const [batchStudentSearch, setBatchStudentSearch] = useState("");
-  // Batch being edited: its students as the server lists them, so every
-  // assigned student can be shown even if the page did not preload them.
-  const [assignedStudentInfo, setAssignedStudentInfo] = useState<
-    Record<number, { name: string; username: string; phone: string; email: string }>
-  >({});
-  const [showAssignedOnly, setShowAssignedOnly] = useState(false);
-  // Last search text the server answered (drives the "Searching…" hint).
-  const [searchedStudentQuery, setSearchedStudentQuery] = useState("");
   const [detailsBatch, setDetailsBatch] = useState<any | null>(null);
 
   useEffect(() => {
@@ -424,30 +415,11 @@ export default function LiveClassesPage() {
   };
   const [form, setForm] = useState(emptyForm);
 
-  // ---- Batch modal state ----
-  const [showBatchModal, setShowBatchModal] = useState(false);
-  const [editingBatchId, setEditingBatchId] = useState<number | null>(null);
-  const [initialBatchStudentIds, setInitialBatchStudentIds] = useState<number[]>([]);
-  const [batchForm, setBatchForm] = useState<{
-    courseId: string;
-    batchType: "GROUP" | "ONE_TO_ONE";
-    maxParticipants: string;
-    instructorId: string;
-    mentorId: string;
-    studentIds: number[];
-    substituteIds: number[];
-  }>({
-    courseId: "",
-    batchType: "GROUP",
-    maxParticipants: "20",
-    instructorId: "",
-    mentorId: "",
-    studentIds: [],
-    substituteIds: [],
-  });
-  const [substituteSearch, setSubstituteSearch] = useState("");
-  const [batchCreating, setBatchCreating] = useState(false);
-  const [batchError, setBatchError] = useState<any>("");
+
+  // ---- Create / manage batch box (its own component, see BatchManageModal) ----
+  const [batchModal, setBatchModal] = useState<{ batch: any | null; tab?: BatchTab } | null>(null);
+  const openCreateBatch = () => setBatchModal({ batch: null });
+  const openEditBatch = (b: any, tab: BatchTab = "students") => setBatchModal({ batch: b, tab });
 
   const loadDependencies = async () => {
     try {
@@ -495,142 +467,8 @@ export default function LiveClassesPage() {
     }
   };
 
-  const openCreateBatch = async () => {
-    setBatchError("");
-    setEditingBatchId(null);
-    setInitialBatchStudentIds([]);
-    setAssignedStudentInfo({});
-    setShowAssignedOnly(false);
-    setBatchStudentSearch("");
-    await loadDependencies();
-    setBatchForm({
-      courseId: "",
-      batchType: "GROUP",
-      maxParticipants: "20",
-      instructorId: currentUser?.id ? String(currentUser.id) : "",
-      mentorId: currentUser?.is_mentor ? String(currentUser.id) : "",
-      studentIds: [],
-      substituteIds: [],
-    });
-    setSubstituteSearch("");
-    setShowBatchModal(true);
-  };
 
-  const openEditBatch = async (b: any) => {
-    setBatchError("");
-    setEditingBatchId(b.id);
-    await loadDependencies();
-    let existingStudentIds: number[] = [];
-    const info: Record<number, { name: string; username: string; phone: string; email: string }> = {};
-    try {
-      const sRes = await authedFetch(`/api/courses/live-batches/${b.id}/students/?page_size=200`);
-      if (sRes.ok) {
-        const sData = await sRes.json();
-        const sList = Array.isArray(sData) ? sData : sData.results || [];
-        existingStudentIds = sList.map((row: any) => Number(row.student)).filter((n: number) => !isNaN(n));
-        for (const row of sList) {
-          const id = Number(row?.student);
-          if (isNaN(id)) continue;
-          info[id] = {
-            name: String(row.student_name || "").trim(),
-            username: String(row.student_username || ""),
-            phone: String(row.student_phone || ""),
-            email: String(row.student_email || ""),
-          };
-        }
-      }
-    } catch {}
-    setAssignedStudentInfo(info);
-    setShowAssignedOnly(false);
-    setBatchStudentSearch("");
-    setInitialBatchStudentIds(existingStudentIds);
-    setBatchForm({
-      courseId: b.course ? String(b.course) : "",
-      batchType: b.batch_type === "ONE_TO_ONE" ? "ONE_TO_ONE" : "GROUP",
-      maxParticipants: b.max_participants ? String(b.max_participants) : "",
-      instructorId: b.instructor ? String(b.instructor) : (currentUser?.id ? String(currentUser.id) : ""),
-      mentorId: b.mentor ? String(b.mentor) : (currentUser?.is_mentor ? String(currentUser.id) : ""),
-      studentIds: existingStudentIds,
-      substituteIds: Array.isArray(b.substitute_teachers)
-        ? b.substitute_teachers.map((id: unknown) => Number(id)).filter((n: number) => !isNaN(n))
-        : [],
-    });
-    setSubstituteSearch("");
-    setShowBatchModal(true);
-  };
 
-  const handleCreateBatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (batchCreating) return;
-    setBatchCreating(true);
-    setBatchError("");
-    try {
-      const batchPayload: any = {
-        course: batchForm.courseId,
-        batch_type: batchForm.batchType,
-      };
-      if (batchForm.batchType === "GROUP" && batchForm.maxParticipants) {
-        batchPayload.max_participants = Number(batchForm.maxParticipants);
-      } else if (batchForm.batchType === "ONE_TO_ONE") {
-        batchPayload.max_participants = null;
-      }
-      if (isFullAdmin && batchForm.instructorId) {
-        batchPayload.instructor = batchForm.instructorId;
-      }
-      if (isFullAdmin) {
-        batchPayload.substitute_teachers = substitutePayload(batchForm.substituteIds, batchForm.instructorId);
-      }
-      if (batchForm.mentorId) {
-        batchPayload.mentor = batchForm.mentorId;
-      } else if (editingBatchId) {
-        batchPayload.mentor = null;
-      }
-      const targetUrl = editingBatchId
-        ? `/api/courses/live-batches/${editingBatchId}/`
-        : "/api/courses/live-batches/";
-      const bRes = await authedFetch(targetUrl, {
-        method: editingBatchId ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(batchPayload),
-      });
-      const bData = await bRes.json();
-      if (!bRes.ok) {
-        setBatchError(typeof bData === "string" ? bData : JSON.stringify(bData));
-        setBatchCreating(false);
-        return;
-      }
-
-      const batchId = editingBatchId || bData.id;
-      const toAdd = batchForm.studentIds.filter((id) => !initialBatchStudentIds.includes(id));
-      const toRemove = initialBatchStudentIds.filter((id) => !batchForm.studentIds.includes(id));
-
-      for (const sId of toAdd) {
-        await authedFetch(`/api/courses/live-batches/${batchId}/students/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ student_id: sId }),
-        });
-      }
-      for (const sId of toRemove) {
-        await authedFetch(`/api/courses/live-batches/${batchId}/students/${sId}/`, {
-          method: "DELETE",
-        });
-      }
-
-      setBanner(editingBatchId ? "Batch and students updated successfully!" : "Live class batch created successfully!");
-      setShowBatchModal(false);
-      setEditingBatchId(null);
-      const bFetch = await authedFetch("/api/courses/live-batches/?page_size=200");
-      if (bFetch.ok) {
-        const bList = await bFetch.json();
-        setBatches(Array.isArray(bList) ? bList : bList.results || []);
-      }
-    } catch (err) {
-      setBatchError("Failed to save batch. Please check fields.");
-    } finally {
-      setBatchCreating(false);
-    }
-  };
 
   const getNextAvailableSlot = () => {
     const d = new Date();
@@ -656,10 +494,6 @@ export default function LiveClassesPage() {
 
   const eligibleInstructors = useMemo(
     () => (Array.isArray(allUsers) ? allUsers : []).filter((u) => u && (u.is_teacher || u.is_mentor)),
-    [allUsers]
-  );
-  const eligibleMentors = useMemo(
-    () => (Array.isArray(allUsers) ? allUsers : []).filter((u) => u && (u.is_mentor || u.is_superuser || u.is_staff)),
     [allUsers]
   );
   const eligibleStudents = useMemo(
@@ -785,84 +619,6 @@ export default function LiveClassesPage() {
     [filteredClasses, safeClassesPage, classesPageSize]
   );
 
-  // Admins: search ALL students on the server (name, username, email, phone)
-  // and add the matches to the list. The page only preloads the newest 100
-  // students, so searching just those missed most of the academy.
-  const studentQuery = batchStudentSearch.trim();
-  const studentSearchLoading = isFullAdmin && studentQuery.length >= 2 && searchedStudentQuery !== studentQuery;
-  useEffect(() => {
-    if (!isFullAdmin || studentQuery.length < 2) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await authedFetch(
-          `/api/users/admin-users/?role=students&search=${encodeURIComponent(studentQuery)}&page_size=100`
-        );
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        const found: unknown[] = Array.isArray(data) ? data : data.results || [];
-        setAllUsers((prev) => {
-          const byId = new Map((Array.isArray(prev) ? prev : []).map((u) => [u.id, u] as const));
-          for (const item of found) {
-            const row = item as { id?: unknown };
-            if (row && typeof row.id === "number") byId.set(row.id, { ...byId.get(row.id), ...row });
-          }
-          return Array.from(byId.values());
-        });
-      } catch (err) {
-        console.error("Student search failed", err);
-      } finally {
-        if (!cancelled) setSearchedStudentQuery(studentQuery);
-      }
-    }, 350);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [studentQuery, isFullAdmin]);
-
-  const filteredBatchStudents = useMemo(() => {
-    const q = batchStudentSearch.trim().toLowerCase();
-    const matches = (s: any) => {
-      if (!q) return true;
-      const fullName = `${s.first_name || ""} ${s.last_name || ""}`.toLowerCase();
-      return (
-        fullName.includes(q) ||
-        (s.username || "").toLowerCase().includes(q) ||
-        (s.phone_number || "").toLowerCase().includes(q) ||
-        (s.email || "").toLowerCase().includes(q)
-      );
-    };
-    // The batch's assigned students come first -- also the ones the page did
-    // not preload (details from the batch's own student list) -- then other
-    // students, then teacher/mentor accounts.
-    const known = new Map(eligibleStudents.map((s) => [s.id, s] as const));
-    for (const u of Array.isArray(allUsers) ? allUsers : []) {
-      if (u && typeof u.id === "number" && !known.has(u.id)) known.set(u.id, u);
-    }
-    const assigned = batchForm.studentIds.map((id) => {
-      const found = known.get(id);
-      if (found) return found;
-      const info = assignedStudentInfo[id];
-      return {
-        id,
-        first_name: info?.name || "",
-        last_name: "",
-        username: info?.username || `student-${id}`,
-        phone_number: info?.phone || "",
-        email: info?.email || "",
-      };
-    });
-    if (showAssignedOnly) return assigned.filter(matches);
-    const selected = new Set(batchForm.studentIds);
-    const others = eligibleStudents.filter((s) => !selected.has(s.id) && matches(s));
-    const teachingAccount = (s: (typeof eligibleStudents)[number]) => !!(s.is_teacher || s.is_mentor || s.is_staff || s.is_superuser);
-    return [
-      ...assigned.filter(matches),
-      ...others.filter((s) => !teachingAccount(s)),
-      ...others.filter((s) => teachingAccount(s)),
-    ];
-  }, [eligibleStudents, allUsers, batchStudentSearch, batchForm.studentIds, assignedStudentInfo, showAssignedOnly]);
 
   const toggleWeekday = (d: number) => {
     setForm((f) => ({
@@ -3503,7 +3259,7 @@ export default function LiveClassesPage() {
             onChanged={fetchBatches}
             onEditBatch={(b) => {
               setDetailsBatch(null);
-              openEditBatch(b);
+              openEditBatch(b, "settings");
             }}
             onScheduleClass={(b) => {
               setDetailsBatch(null);
@@ -3513,304 +3269,25 @@ export default function LiveClassesPage() {
         )}
       </AnimatePresence>
 
-      {/* ---------------- Create / Manage Batch Modal ---------------- */}
-      <AnimatePresence>
-        {showBatchModal && (
-          <Modal title={editingBatchId ? `Manage Batch #${editingBatchId} (Mentor & Students)` : "Create Live Class Batch"} onClose={() => { setShowBatchModal(false); setEditingBatchId(null); }} wide>
-            <form onSubmit={handleCreateBatch} className="space-y-4">
-              {batchError && (
-                <div className="px-3 py-2 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-xs">
-                  {typeof batchError === "string" ? batchError : JSON.stringify(batchError)}
-                </div>
-              )}
 
-              <div>
-                <label className={labelCls}>Course *</label>
-                <select
-                  required
-                  value={batchForm.courseId}
-                  onChange={(e) => setBatchForm(f => ({ ...f, courseId: e.target.value }))}
-                  className={inputCls}
-                >
-                  <option value="" disabled>Select a course</option>
-                  {courses.map((c: any) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}{c.course_type === "LIVE" ? " (Live)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={labelCls}>Batch Type *</label>
-                  <select
-                    value={batchForm.batchType}
-                    onChange={(e: any) => setBatchForm(f => ({ ...f, batchType: e.target.value }))}
-                    className={inputCls}
-                  >
-                    <option value="GROUP">Group Batch</option>
-                    <option value="ONE_TO_ONE">One-to-One Batch</option>
-                  </select>
-                </div>
-                {batchForm.batchType === "GROUP" && (
-                  <div>
-                    <label className={labelCls}>Max Students</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={batchForm.maxParticipants}
-                      onChange={(e) => setBatchForm(f => ({ ...f, maxParticipants: e.target.value }))}
-                      placeholder="e.g. 20"
-                      className={inputCls}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {isFullAdmin && (
-                <div>
-                  <label className={labelCls}>Assigned Instructor *</label>
-                  <select
-                    required
-                    value={batchForm.instructorId}
-                    onChange={(e) => setBatchForm(f => ({ ...f, instructorId: e.target.value }))}
-                    className={inputCls}
-                  >
-                    <option value="" disabled>Select an instructor</option>
-                    {eligibleInstructors.map((u: any) => (
-                      <option key={u.id} value={u.id}>
-                        {(u.first_name ? `${u.first_name} ${u.last_name || ""}` : u.username)} {u.is_mentor ? "(Mentor)" : "(Teacher)"}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {isFullAdmin && (
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className={`${labelCls} mb-0`}>
-                      Substitute Teachers ({substitutePayload(batchForm.substituteIds, batchForm.instructorId).length} selected)
-                    </label>
-                    {batchForm.substituteIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setBatchForm((f) => ({ ...f, substituteIds: [] }))}
-                        className="text-[10px] text-zinc-400 hover:text-white font-semibold"
-                      >
-                        Clear All
-                      </button>
-                    )}
-                  </div>
-                  {substitutePayload(batchForm.substituteIds, batchForm.instructorId).length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mb-2">
-                      {substitutePayload(batchForm.substituteIds, batchForm.instructorId).map((id) => {
-                        const t = eligibleInstructors.find((u) => u?.id === id);
-                        return (
-                          <span
-                            key={id}
-                            className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg bg-[#facc15]/10 border border-[#facc15]/30 text-[11px] text-white"
-                          >
-                            {t ? teacherName(t) : `Teacher #${id}`}
-                            <button
-                              type="button"
-                              aria-label="Remove substitute teacher"
-                              onClick={() => setBatchForm((f) => ({ ...f, substituteIds: f.substituteIds.filter((x) => x !== id) }))}
-                              className="p-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <div className="relative mb-2">
-                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      value={substituteSearch}
-                      onChange={(e) => setSubstituteSearch(e.target.value)}
-                      placeholder="Search teachers by name or username..."
-                      className="w-full pl-8 pr-3 py-1.5 bg-zinc-950 border border-white/10 rounded-xl text-white text-xs focus:outline-none focus:border-[#facc15]"
-                    />
-                  </div>
-                  <div className="max-h-36 overflow-y-auto space-y-1 bg-zinc-950 border border-white/10 rounded-xl p-2.5">
-                    {(() => {
-                      const options = substituteOptions(eligibleInstructors, batchForm.instructorId, substituteSearch, batchForm.substituteIds);
-                      if (options.length === 0) {
-                        return <p className="text-xs text-zinc-500 p-2">No matching teachers found.</p>;
-                      }
-                      return options.map((u) => {
-                        const isChecked = batchForm.substituteIds.includes(u.id);
-                        return (
-                          <label
-                            key={u.id}
-                            className={`flex items-center gap-2.5 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                              isChecked ? "bg-[#facc15]/10 text-white" : "text-zinc-300 hover:bg-white/5"
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() =>
-                                setBatchForm((f) => ({
-                                  ...f,
-                                  substituteIds: isChecked ? f.substituteIds.filter((x) => x !== u.id) : [...f.substituteIds, u.id],
-                                }))
-                              }
-                              className="rounded border-zinc-700 text-[#facc15] focus:ring-[#facc15]"
-                            />
-                            <span className="font-medium text-white">{teacherName(u)}</span>
-                            <span className="text-zinc-500 text-[11px]">@{u.username}</span>
-                            <span className="ml-auto px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 text-[9px] font-bold uppercase">
-                              {u.is_mentor && !u.is_teacher ? "Mentor" : "Teacher"}
-                            </span>
-                          </label>
-                        );
-                      });
-                    })()}
-                  </div>
-                  <p className="text-[11px] text-zinc-500 mt-1">
-                    Substitute teachers can see this batch and its students, schedule its live classes (they teach the classes they schedule), start them as host, mark attendance and write class reports.
-                  </p>
-                </div>
-              )}
-
-              <div>
-                <label className={labelCls}>Assigned Mentor (Reviews Post-Class Reports & Guidance)</label>
-                <select
-                  value={batchForm.mentorId}
-                  onChange={(e) => setBatchForm(f => ({ ...f, mentorId: e.target.value }))}
-                  className={inputCls}
-                >
-                  <option value="">No dedicated mentor (or select later)</option>
-                  {eligibleMentors.map((u: any) => (
-                    <option key={u.id} value={u.id}>
-                      {(u.first_name ? `${u.first_name} ${u.last_name || ""}` : u.username)} {u.is_mentor ? "(Mentor)" : "(Admin)"}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-zinc-500 mt-1">
-                  The assigned mentor receives the teacher's class report after each session and decides when to publish it to batch students.
-                </p>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className={`${labelCls} mb-0`}>Assign Students ({batchForm.studentIds.length} selected)</label>
-                  <div className="flex items-center gap-2 text-[10px]">
-                    <button
-                      type="button"
-                      onClick={() => setShowAssignedOnly((v) => !v)}
-                      aria-pressed={showAssignedOnly}
-                      className={`px-2 py-0.5 rounded-md border font-semibold ${
-                        showAssignedOnly
-                          ? "bg-[#facc15]/15 border-[#facc15]/40 text-[#facc15]"
-                          : "border-white/10 text-zinc-300 hover:text-white"
-                      }`}
-                      title="Show only the students assigned to this batch"
-                    >
-                      Assigned only ({batchForm.studentIds.length})
-                    </button>
-                    <span className="text-zinc-600">·</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const filteredIds = filteredBatchStudents.map((s: any) => s.id);
-                        setBatchForm((f) => ({
-                          ...f,
-                          studentIds: Array.from(new Set([...f.studentIds, ...filteredIds])),
-                        }));
-                      }}
-                      className="text-[#facc15] hover:underline font-semibold"
-                    >
-                      Select Filtered
-                    </button>
-                    <span className="text-zinc-600">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setBatchForm((f) => ({ ...f, studentIds: [] }))}
-                      className="text-zinc-400 hover:text-white font-semibold"
-                    >
-                      Clear All
-                    </button>
-                  </div>
-                </div>
-                <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    value={batchStudentSearch}
-                    onChange={(e) => setBatchStudentSearch(e.target.value)}
-                    placeholder="Search all students by name, username, email or phone..."
-                    className="w-full pl-8 pr-3 py-1.5 bg-zinc-950 border border-white/10 rounded-xl text-white text-xs focus:outline-none focus:border-[#facc15]"
-                  />
-                </div>
-                <div className="max-h-40 overflow-y-auto space-y-1 bg-zinc-950 border border-white/10 rounded-xl p-2.5">
-                  {filteredBatchStudents.length === 0 ? (
-                    <p className="text-xs text-zinc-500 p-2">
-                      {studentSearchLoading
-                        ? "Searching all students…"
-                        : showAssignedOnly
-                        ? "No assigned students match."
-                        : "No matching students found."}
-                    </p>
-                  ) : filteredBatchStudents.map((s: any) => {
-                    const isChecked = batchForm.studentIds.includes(s.id);
-                    return (
-                      <label
-                        key={s.id}
-                        className={`flex items-center gap-2.5 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                          isChecked ? "bg-[#facc15]/10 text-white" : "text-zinc-300 hover:bg-white/5"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => {
-                            setBatchForm(f => ({
-                              ...f,
-                              studentIds: isChecked ? f.studentIds.filter(id => id !== s.id) : [...f.studentIds, s.id]
-                            }));
-                          }}
-                          className="rounded border-zinc-700 text-[#facc15] focus:ring-[#facc15]"
-                        />
-                        <span className="font-medium text-white">{s.first_name ? `${s.first_name} ${s.last_name || ""}` : s.username}</span>
-                        <span className="text-zinc-500 text-[11px]">@{s.username}</span>
-                        {s.phone_number && <span className="text-zinc-500 text-[11px]">• {s.phone_number}</span>}
-                        {(s.is_teacher || s.is_mentor) && (
-                          <span className="ml-auto px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-300 text-[9px] font-bold uppercase">
-                            {s.is_teacher ? "Teacher" : "Mentor"}
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex gap-2 pt-2 border-t border-white/5">
-                <button
-                  type="button"
-                  onClick={() => setShowBatchModal(false)}
-                  className="flex-1 py-2.5 bg-white/5 hover:bg-white/10 text-zinc-300 font-semibold rounded-xl transition-all text-xs"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={batchCreating}
-                  className="flex-1 py-2.5 bg-[#facc15] text-black font-bold rounded-xl hover:bg-yellow-500 transition-all text-xs disabled:opacity-50"
-                >
-                  {batchCreating ? "Saving..." : editingBatchId ? "Save Batch & Students" : "Create Batch"}
-                </button>
-              </div>
-            </form>
-          </Modal>
-        )}
-      </AnimatePresence>
+      {/* ---------------- Create / Manage Batch ---------------- */}
+      {batchModal && (
+        <BatchManageModal
+          key={batchModal.batch?.id ?? "new"}
+          batch={batchModal.batch}
+          initialTab={batchModal.tab}
+          fetcher={authedFetch}
+          isFullAdmin={isFullAdmin}
+          currentUser={currentUser}
+          onClose={() => setBatchModal(null)}
+          onSaved={(message) => {
+            setBatchModal(null);
+            setBanner(message);
+            fetchBatches();
+          }}
+          onChanged={fetchBatches}
+        />
+      )}
 
       {/* ---------------- Class Report Modal ---------------- */}
       <AnimatePresence>

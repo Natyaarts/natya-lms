@@ -1038,7 +1038,10 @@ class AdminUserViewSet(viewsets.ModelViewSet):
         for uid, cid in CourseInstructor.objects.filter(user_id__in=user_ids).values_list('user_id', 'course_id'):
             if cid: counts[uid].add(cid)
 
-        return {uid: len(courses) for uid, courses in counts.items()}
+        # Every listed user gets an entry -- also those with no courses (most
+        # mentors and new students). Left out, the serializer fell back to four
+        # queries per such user, which made the mentor list slow.
+        return {uid: len(counts.get(uid, ())) for uid in user_ids}
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
