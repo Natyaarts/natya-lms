@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import MonthCalendar from "@/components/live-classes/MonthCalendar";
+import TimeInput12h, { formatTime12h } from "@/components/live-classes/TimeInput12h";
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
@@ -2708,15 +2709,8 @@ export default function LiveClassesPage() {
                   <input required type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} className={inputCls} />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className={`${labelCls} mb-0`}>Time</label>
-                    {form.time && (
-                      <span className="text-[10px] text-[#facc15] font-semibold">
-                        {parseInt(form.time.split(":")[0], 10) >= 12 ? "PM (Afternoon/Eve)" : "AM (Night/Morning)"}
-                      </span>
-                    )}
-                  </div>
-                  <input required type="time" value={form.time} onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))} className={inputCls} />
+                  <label className={labelCls}>Time</label>
+                  <TimeInput12h required value={form.time} onChange={(time) => setForm((f) => ({ ...f, time }))} />
                 </div>
                 <div>
                   <label className={labelCls}>Duration (min)</label>
@@ -2730,7 +2724,7 @@ export default function LiveClassesPage() {
                   <div>
                     <span className="font-bold">⚠️ Selected time is in the past!</span>
                     <p className="text-[11px] text-amber-400/80 mt-0.5">
-                      {form.time} is interpreted as {parseInt(form.time.split(":")[0], 10) < 12 ? `${parseInt(form.time.split(":")[0], 10) || 12}:${form.time.split(":")[1]} AM` : form.time}.
+                      You picked {formatTime12h(form.time)} on {form.date}.
                     </p>
                   </div>
                   {parseInt(form.time.split(":")[0], 10) < 12 && (
@@ -2871,14 +2865,14 @@ export default function LiveClassesPage() {
                   {typeof rescheduleError === "string" ? rescheduleError : JSON.stringify(rescheduleError)}
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div>
                   <label className={labelCls}>New Date</label>
                   <input type="date" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} className={inputCls} />
                 </div>
                 <div>
                   <label className={labelCls}>New Time</label>
-                  <input type="time" value={rescheduleTime} onChange={(e) => setRescheduleTime(e.target.value)} className={inputCls} />
+                  <TimeInput12h value={rescheduleTime} onChange={setRescheduleTime} />
                 </div>
               </div>
               <div className="flex justify-end gap-3">
