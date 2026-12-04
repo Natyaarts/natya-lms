@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
-from .models import Course, Module, VideoLesson, Enrollment, LessonProgress, LiveClass, LiveBatch, LiveBatchStudent, LiveClassReport, TranslatedAudio, CourseInstructor, RecurrenceRule, TeacherAvailability, Attendance, VideoProtectionSetting
+from .models import Course, Module, ModuleMaterial, VideoLesson, Enrollment, LessonProgress, LiveClass, LiveBatch, LiveBatchStudent, LiveClassReport, TranslatedAudio, CourseInstructor, RecurrenceRule, TeacherAvailability, Attendance, VideoProtectionSetting
 from .services.batch_teachers import teaches_live_class
 from .serializers import CourseSerializer, CourseListSerializer, ModuleSerializer, VideoLessonSerializer, LessonProgressSerializer, LiveClassSerializer, LiveClassReportSerializer, LiveBatchSerializer, LiveBatchStudentSerializer, TranslatedAudioSerializer, TranslatedAudioUploadSerializer, CourseInstructorSerializer, RecurrenceRuleSerializer, TeacherAvailabilitySerializer, AttendanceSerializer, VideoProtectionSettingSerializer, AttendanceConfigurationSerializer
 from users.permissions import IsSuperAdminOrTeacherOrReadOnly  # noqa: F401 -- retained for any other reuse; Course/Module/Lesson now use IsSuperAdminOrCourseInstructorOrReadOnly below
@@ -157,7 +157,8 @@ class CourseViewSet(viewsets.ModelViewSet):
                 'modules__lessons',
                 'modules__lessons__translated_audios',
                 'modules__assessments',
-                'modules__assessments__questions'
+                'modules__assessments__questions',
+                'modules__materials',
             )
         return qs
 
@@ -209,6 +210,13 @@ class CourseViewSet(viewsets.ModelViewSet):
             context['course_content_full_access_ids'] = (
                 accessible_course_ids_for_user(user) | instructor_ids
             )
+            if self.action != 'list':
+                # Study materials: lesson access, plus live-batch students
+                # (not paused) and the course's batch teachers/mentors.
+                from .services.materials import material_course_ids_for_user
+                context['material_course_ids'] = material_course_ids_for_user(
+                    user, content_access_ids=context['course_content_full_access_ids']
+                )
 
         is_list_action = (self.action == 'list')
 
@@ -258,7 +266,9 @@ class CourseViewSet(viewsets.ModelViewSet):
         # recognize subscription-covered courses too, with no frontend
         # change needed.
         from .services.access import accessible_course_ids_for_user
-        accessible_courses = Course.objects.filter(id__in=accessible_course_ids_for_user(user))
+        accessible_courses = Course.objects.filter(
+            id__in=accessible_course_ids_for_user(user)
+        ).prefetch_related('modules__materials')
         serializer = self.get_serializer(accessible_courses, many=True)
         return Response(serializer.data)
 
@@ -511,6 +521,119 @@ class ModuleViewSet(viewsets.ModelViewSet):
         context = super().get_serializer_context()
         context['bypass_content_lock'] = True
         return context
+
+class ModuleMaterialViewSet(viewsets.GenericViewSet):
+    """
+    Study materials (PDFs, pictures, documents, audio) inside a course module.
+
+    POST   /api/courses/materials/             multipart: module, file, title (optional)
+    PATCH  /api/courses/materials/<id>/        {"title": "..."}  (rename only)
+    DELETE /api/courses/materials/<id>/
+    GET    /api/courses/materials/<id>/open/   ?download=1 -> {"url", "expires_in", "file_name"}
+
+    Upload/rename/delete: admins and that course's teachers/mentors
+    (services.materials.can_manage_course_materials). Open: those, plus
+    students with access to the course (same rule as its lessons, and live
+    batch students unless paused). The file itself is private; `open` returns
+    a link that expires after 15 minutes. Listing happens through the course
+    page (ModuleSerializer.materials) -- there is no list endpoint here.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    queryset = ModuleMaterial.objects.select_related('module')
+
+    def get_parsers(self):
+        from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+        return [MultiPartParser(), FormParser(), JSONParser()]
+
+    def _material_or_404(self, pk):
+        from django.http import Http404
+        try:
+            return ModuleMaterial.objects.select_related('module__course').get(pk=pk)
+        except (ModuleMaterial.DoesNotExist, ValueError, TypeError):
+            raise Http404
+
+    def _require_manager(self, course_id):
+        from .services.materials import can_manage_course_materials
+        if not can_manage_course_materials(self.request.user, course_id):
+            raise DRFPermissionDenied("Only admins and this course's teachers can change its study materials.")
+
+    def create(self, request):
+        import os
+        import re
+        from django.db.models import Max
+        from .serializers import ModuleMaterialUploadSerializer, serialize_material
+        from .services.materials import content_type_for
+
+        serializer = ModuleMaterialUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        module = serializer.validated_data['module']
+        self._require_manager(module.course_id)
+
+        upload = serializer.validated_data['file']
+        # Original name, kept only for display and for the download's file name.
+        file_name = re.sub(r'[\x00-\x1f\x7f]', '', os.path.basename(upload.name or '')).strip()[:255] or 'material'
+        title = (serializer.validated_data.get('title') or '').strip() or os.path.splitext(file_name)[0].strip() or file_name
+        next_order = (module.materials.aggregate(m=Max('order'))['m'] or 0) + 1
+
+        material = ModuleMaterial(
+            module=module,
+            title=title[:255],
+            file_name=file_name,
+            file_size=upload.size or 0,
+            content_type=content_type_for(file_name),
+            order=next_order,
+            uploaded_by=request.user,
+        )
+        material.file.save(file_name, upload, save=False)
+        try:
+            material.save()
+        except Exception:
+            material.file.delete(save=False)
+            raise
+        return Response(serialize_material(material), status=drf_status.HTTP_201_CREATED)
+
+    def partial_update(self, request, pk=None):
+        from .serializers import serialize_material
+        material = self._material_or_404(pk)
+        self._require_manager(material.module.course_id)
+        title = str(request.data.get('title') or '').strip()
+        if not title:
+            return Response({'title': ['Enter a name for this file.']}, status=drf_status.HTTP_400_BAD_REQUEST)
+        if len(title) > 255:
+            return Response({'title': ['Keep the name under 255 characters.']}, status=drf_status.HTTP_400_BAD_REQUEST)
+        material.title = title
+        material.save(update_fields=['title'])
+        return Response(serialize_material(material))
+
+    def destroy(self, request, pk=None):
+        material = self._material_or_404(pk)
+        self._require_manager(material.module.course_id)
+        material.delete()  # the stored file is removed after commit (models._remove_material_file)
+        return Response(status=drf_status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['get'], url_path='open')
+    def open(self, request, pk=None):
+        from .services.course_pause import PAUSED_CODE, PAUSED_MESSAGE, is_course_paused
+        from .services.materials import LINK_SECONDS, can_open_course_materials, material_link
+
+        material = self._material_or_404(pk)
+        course = material.module.course
+        if not can_open_course_materials(request.user, course):
+            if is_course_paused(request.user, course.id):
+                return Response({'detail': PAUSED_MESSAGE, 'code': PAUSED_CODE}, status=drf_status.HTTP_403_FORBIDDEN)
+            return Response(
+                {'detail': 'You do not have access to this course\'s study materials.'},
+                status=drf_status.HTTP_403_FORBIDDEN,
+            )
+        if not material.file:
+            return Response({'detail': 'This file is no longer available.'}, status=drf_status.HTTP_404_NOT_FOUND)
+        download = request.query_params.get('download') in ('1', 'true')
+        return Response({
+            'url': material_link(material, download=download, request=request),
+            'expires_in': LINK_SECONDS,
+            'file_name': material.file_name,
+        })
+
 
 class VideoLessonViewSet(viewsets.ModelViewSet):
     """

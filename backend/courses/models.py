@@ -9,6 +9,7 @@ from django.utils import timezone
 from users.models import User
 
 from .validators import ALLOWED_SUBMISSION_FILE_EXTENSIONS, validate_submission_file_size
+from .validators import MATERIAL_FILE_EXTENSIONS, validate_material_file_size
 
 class Course(models.Model):
     class CourseType(models.TextChoices):
@@ -71,6 +72,64 @@ class VideoLesson(models.Model):
 
     def __str__(self):
         return self.title
+
+
+def module_material_upload_to(instance, filename):
+    """Random object key under the course: the original name is kept in file_name, never in the key."""
+    import os
+    ext = os.path.splitext(filename or '')[1].lower()[:10]
+    return f"course_materials/{instance.module.course_id}/{uuid.uuid4().hex}{ext}"
+
+
+class ModuleMaterial(models.Model):
+    """
+    A study material (PDF, image, document, slides, audio) attached to a module.
+
+    Stored privately (no public URL); students open it only through
+    GET /api/courses/materials/<id>/open/, which checks their access to the
+    course on every request and returns a short-lived link. Admins and the
+    course's teachers/mentors add and remove materials
+    (courses/services/materials.py).
+    """
+    module = models.ForeignKey(Module, related_name='materials', on_delete=models.CASCADE)
+    title = models.CharField(max_length=255)
+    file = models.FileField(
+        upload_to=module_material_upload_to, max_length=500,
+        validators=[FileExtensionValidator(allowed_extensions=MATERIAL_FILE_EXTENSIONS), validate_material_file_size],
+    )
+    file_name = models.CharField(max_length=255, help_text="Original file name, used when a student downloads it.")
+    file_size = models.PositiveBigIntegerField(default=0)
+    content_type = models.CharField(max_length=100, blank=True, default='')
+    order = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.title
+
+
+def _remove_material_file(sender, instance, **kwargs):
+    """Delete the stored file once a material row is gone (also when its module or course is deleted)."""
+    name = instance.file.name if instance.file else ''
+    if not name:
+        return
+    storage = instance.file.storage
+
+    def _remove():
+        try:
+            storage.delete(name)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning("study material file cleanup failed for material_id=%s", instance.pk)
+
+    from django.db import transaction
+    transaction.on_commit(_remove)
+
+
+models.signals.post_delete.connect(_remove_material_file, sender=ModuleMaterial, dispatch_uid='courses.module_material.remove_file')
 
 class CourseInstructor(models.Model):
     """

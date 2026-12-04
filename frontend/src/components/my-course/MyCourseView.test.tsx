@@ -312,3 +312,60 @@ describe("the student's course page", () => {
     expect(recordings.getAllByRole("button", { name: /Recorded class/ })).toHaveLength(10);
   });
 });
+
+describe("study materials on the student's course page", () => {
+  beforeEach(() => {
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      user: { id: 50, username: "student", email: "s@example.com", is_student: true, is_onboarded: true },
+      loading: false,
+      isAuthenticated: true,
+      isTeacher: false,
+      isAdmin: false,
+      refreshUser: vi.fn(),
+      logout: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("lists the files teachers added, by module, with Open and Download", async () => {
+    liveCourseApi({
+      "/api/courses/17/": {
+        ...LIVE_COURSE,
+        modules: [
+          {
+            id: 9,
+            title: "Adavus",
+            lessons: [],
+            materials: [{ id: 1, module: 9, title: "Adavu notes", file_name: "Adavu notes.pdf", file_size: 2048, kind: "pdf", created_at: null }],
+          },
+          {
+            id: 10,
+            title: "Jathis",
+            lessons: [],
+            materials: [{ id: 2, module: 10, title: "Jathi audio", file_name: "jathi.mp3", file_size: 3 * 1024 * 1024, kind: "audio", created_at: null }],
+          },
+          { id: 11, title: "Empty", lessons: [], materials: [] },
+        ],
+      },
+    });
+    render(<MyCourseView courseId={17} />);
+    const card = await region("Study materials");
+    expect(within(card).getByText("Adavus")).toBeInTheDocument();
+    expect(within(card).getByText("Jathis")).toBeInTheDocument();
+    expect(within(card).queryByText("Empty")).not.toBeInTheDocument();
+    expect(within(card).getByText("Audio · 3.0 MB")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Open Adavu notes" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Download Jathi audio" })).toBeInTheDocument();
+  });
+
+  it("has no materials card when there are none", async () => {
+    liveCourseApi();
+    render(<MyCourseView courseId={17} />);
+    await screen.findByText("Adavu basics");
+    expect(screen.queryByRole("region", { name: "Study materials" })).not.toBeInTheDocument();
+  });
+});

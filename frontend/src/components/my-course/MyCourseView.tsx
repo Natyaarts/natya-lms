@@ -10,10 +10,12 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Award, BookOpen, CalendarClock, ChevronLeft, Film, MessageSquare, Play, User, Users, Video } from "lucide-react";
+import { Award, BookOpen, CalendarClock, ChevronLeft, FileText, Film, MessageSquare, Play, User, Users, Video } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import PausedCoursesNotice from "@/components/PausedCoursesNotice";
 import RecordingPlayer from "@/components/my-course/RecordingPlayer";
+import { MaterialList } from "@/components/materials/ModuleMaterials";
+import { materialsOf } from "@/lib/materials";
 import {
   batchesForCourse,
   batchTitle,
@@ -50,7 +52,7 @@ type Course = {
   course_type?: string | null;
   description?: string | null;
   thumbnail?: string | null;
-  modules?: { id: number; title: string; lessons?: unknown[] | null; assessments?: unknown[] | null }[] | null;
+  modules?: { id: number; title: string; lessons?: unknown[] | null; assessments?: unknown[] | null; materials?: unknown[] | null }[] | null;
 };
 
 /** One page of a paged list. */
@@ -343,6 +345,27 @@ function LessonsCard({ course, courseId }: { course: Course; courseId: number })
   );
 }
 
+/** PDFs, pictures and other files the teachers added, by module. */
+function MaterialsCard({ course }: { course: Course }) {
+  const modules = (course.modules || []).filter((m) => materialsOf(m).length > 0);
+  const total = modules.reduce((n, m) => n + materialsOf(m).length, 0);
+  if (!total) return null;
+  return (
+    <Card title="Study materials" icon={<FileText className="w-5 h-5" />} count={total}>
+      <div className="space-y-5">
+        {modules.map((m) => (
+          <div key={m.id}>
+            {modules.length > 1 || (course.modules || []).length > 1 ? (
+              <h3 className="text-xs font-bold uppercase tracking-widest text-zinc-500 mb-2">{m.title}</h3>
+            ) : null}
+            <MaterialList materials={materialsOf(m)} />
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function Header({ course }: { course: Course }) {
   const [expanded, setExpanded] = useState(false);
   const description = course.description || "";
@@ -506,6 +529,7 @@ export default function MyCourseView({ courseId }: { courseId: number }) {
   const showTeachers = live || (batches.status === "ready" && batches.data.length > 0);
   const showClasses = live || (classes.status === "ready" && classes.data.length > 0);
   const showRecordings = live || (recordings.status === "ready" && recordings.data.items.length > 0);
+  const materialCount = (course.modules || []).reduce((n, m) => n + materialsOf(m).length, 0);
 
   return (
     <Shell>
@@ -518,10 +542,12 @@ export default function MyCourseView({ courseId }: { courseId: number }) {
         )}
         <div className={`${showTeachers ? "lg:col-span-2" : "lg:col-span-3"} lg:order-1 space-y-6`}>
           {lessons > 0 && !live && <LessonsCard course={course} courseId={courseId} />}
+          {!live && <MaterialsCard course={course} />}
           {showClasses && <ClassesCard classes={classes} />}
+          {live && <MaterialsCard course={course} />}
           {showRecordings && <RecordingsCard recordings={recordings} onPlay={setPlaying} />}
           {lessons > 0 && live && <LessonsCard course={course} courseId={courseId} />}
-          {!showClasses && !showRecordings && lessons === 0 && <Note>There is nothing in this course yet.</Note>}
+          {!showClasses && !showRecordings && lessons === 0 && materialCount === 0 && <Note>There is nothing in this course yet.</Note>}
         </div>
       </div>
       {playing && <RecordingPlayer item={playing} onClose={closePlayer} />}

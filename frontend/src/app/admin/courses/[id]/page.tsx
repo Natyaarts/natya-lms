@@ -5,6 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import CourseAccessSwitch, { type CourseAccessState } from "@/components/admin/CourseAccessSwitch";
+import { MaterialManager, materialInputId } from "@/components/materials/ModuleMaterials";
+import { materialsOf, type Material } from "@/lib/materials";
 import CourseInstructorBox, { type CandidatesStatus, type CourseInstructorRow, type InstructorGroup, type StaffCandidate } from "@/components/admin/CourseInstructorBox";
 import { 
   ChevronUp, 
@@ -28,7 +30,8 @@ import {
   Sparkles,
   RefreshCw,
   Check,
-  X
+  X,
+  Paperclip
 } from "lucide-react";
 
 function buildPageItems(currentPage: number, totalPages: number): (number | "ellipsis")[] {
@@ -1347,6 +1350,9 @@ export default function CourseManager() {
                           </h3>
                           <span className="text-[11px] text-zinc-500 font-medium shrink-0">
                             • {module.lessons?.length || 0} {module.lessons?.length === 1 ? 'lesson' : 'lessons'}
+                            {materialsOf(module).length > 0 && (
+                              <> • {materialsOf(module).length} {materialsOf(module).length === 1 ? 'file' : 'files'}</>
+                            )}
                           </span>
 
                           {/* Rename / Delete Module Triggers */}
@@ -1403,8 +1409,41 @@ export default function CourseManager() {
                           <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                           Add Video
                         </button>
+                        <label
+                          htmlFor={materialInputId(module.id)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              document.getElementById(materialInputId(module.id))?.click();
+                            }
+                          }}
+                          title="Add PDFs, pictures, documents or audio for students"
+                          className="cursor-pointer text-xs font-semibold px-3 py-1.5 bg-white/[0.04] text-zinc-200 hover:text-white hover:bg-white/[0.08] border border-white/15 hover:border-white/30 rounded-lg transition-all flex items-center gap-1.5 shadow-sm"
+                        >
+                          <Paperclip className="w-3.5 h-3.5" />
+                          Add File
+                        </label>
                       </div>
                     </div>
+
+                    <MaterialManager
+                      moduleId={module.id}
+                      materials={materialsOf(module)}
+                      onUpdate={(change: (list: Material[]) => Material[]) =>
+                        setCourse((c: typeof course) =>
+                          c
+                            ? {
+                                ...c,
+                                modules: (c.modules || []).map((m: { id: number }) =>
+                                  m.id === module.id ? { ...m, materials: change(materialsOf(m)) } : m
+                                ),
+                              }
+                            : c
+                        )
+                      }
+                    />
 
                     <div className="p-3.5 space-y-2.5">
                       {paginatedLessons.map(({ lesson, origLIdx: lIdx }: { lesson: any; origLIdx: number }) => {
@@ -1802,7 +1841,9 @@ export default function CourseManager() {
 
                       {filteredLessons.length === 0 && addingLessonToModule !== module.id && (
                         <div className="text-center py-6 text-zinc-600 text-sm">
-                          {module.lessons?.length === 0 ? "Empty module" : `No lessons match "${curriculumSearch}".`}
+                          {module.lessons?.length === 0
+                            ? materialsOf(module).length > 0 ? "No videos in this module yet." : "Empty module"
+                            : `No lessons match "${curriculumSearch}".`}
                         </div>
                       )}
 

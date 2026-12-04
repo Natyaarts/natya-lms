@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
-from .models import Course, Module, VideoLesson, TranslatedAudio, LessonProgress, LiveClass, LiveBatch, LiveBatchStudent, LiveClassReport, CourseInstructor, Assessment, Question, QuestionOption, AssessmentAttempt, AssessmentAnswerOptionSnapshot, Certificate, CertificateTemplate, Assignment, AssignmentSubmission, VideoProtectionSetting
+from .models import Course, Module, ModuleMaterial, VideoLesson, TranslatedAudio, LessonProgress, LiveClass, LiveBatch, LiveBatchStudent, LiveClassReport, CourseInstructor, Assessment, Question, QuestionOption, AssessmentAttempt, AssessmentAnswerOptionSnapshot, Certificate, CertificateTemplate, Assignment, AssignmentSubmission, VideoProtectionSetting
 from .languages import get_language_name
 
 # Students can join a live class from this many minutes before its scheduled
@@ -194,6 +194,37 @@ def _serialize_assessment_summary_for_student(assessment, attempts):
     }
 
 
+def serialize_material(material):
+    from .services.materials import material_kind
+    return {
+        'id': material.id,
+        'module': material.module_id,
+        'title': material.title,
+        'file_name': material.file_name,
+        'file_size': material.file_size,
+        'kind': material_kind(material.file_name or material.file.name),
+        'created_at': material.created_at.isoformat() if material.created_at else None,
+    }
+
+
+class ModuleMaterialUploadSerializer(serializers.Serializer):
+    """Upload of one study material file to a module (multipart: module, file, optional title)."""
+    module = serializers.PrimaryKeyRelatedField(queryset=Module.objects.all())
+    file = serializers.FileField(max_length=255, allow_empty_file=False)
+    title = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+    def validate_file(self, upload):
+        from django.core.validators import FileExtensionValidator
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from .validators import MATERIAL_FILE_EXTENSIONS, validate_material_file_size
+        try:
+            FileExtensionValidator(allowed_extensions=MATERIAL_FILE_EXTENSIONS)(upload)
+            validate_material_file_size(upload)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(list(exc.messages))
+        return upload
+
+
 class ModuleSerializer(serializers.ModelSerializer):
     """
     Course-content security follow-up (post-3.4.4): this is where locked
@@ -212,10 +243,32 @@ class ModuleSerializer(serializers.ModelSerializer):
     lessons = VideoLessonSerializer(many=True, read_only=True)
     assessments = serializers.SerializerMethodField()
     assignments = serializers.SerializerMethodField()
+    materials = serializers.SerializerMethodField()
 
     class Meta:
         model = Module
-        fields = ['id', 'title', 'order', 'lessons', 'course', 'assessments', 'assignments']
+        fields = ['id', 'title', 'order', 'lessons', 'course', 'assessments', 'assignments', 'materials']
+
+    def get_materials(self, obj):
+        """
+        Study materials (PDFs, pictures, documents...) of this module: name,
+        size and kind only -- never a file link. Opening one goes through
+        /api/courses/materials/<id>/open/, which checks access again and
+        hands out a link that expires. Empty for anyone who may not open
+        this course's materials (decided once per request in
+        CourseViewSet.get_serializer_context -- `material_course_ids`).
+        """
+        if not self._can_see_materials(obj):
+            return []
+        return [serialize_material(m) for m in obj.materials.all()]
+
+    def _can_see_materials(self, obj):
+        if self.context.get('bypass_content_lock'):
+            return True
+        ids = self.context.get('material_course_ids')
+        if ids is None:
+            return self._has_full_content_access(obj)
+        return obj.course_id in ids
 
     def get_assignments(self, obj):
         """

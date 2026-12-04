@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import WebVideoPlayer from "@/components/player/WebVideoPlayer";
 import { hasCourseWork } from "@/lib/myCourse";
+import { materialsOf } from "@/lib/materials";
+import { MaterialList } from "@/components/materials/ModuleMaterials";
 
 // Phase 4.3: assessment status -> badge label/color + CTA label/href,
 // reusing the exact status values ModuleSerializer.get_assessments
@@ -529,6 +531,15 @@ export default function CourseLearnPage() {
                     </Link>
                   );
                 })}
+
+                {/* Study materials (PDFs, pictures, documents...): opened
+                    through a short-lived link the server hands out on click. */}
+                {materialsOf(module).length > 0 && (
+                  <div className="pt-2" aria-label={`Study materials for ${module.title}`}>
+                    <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-zinc-600">Study materials</p>
+                    <MaterialList materials={materialsOf(module)} compact />
+                  </div>
+                )}
               </div>
             </div>
           ))}

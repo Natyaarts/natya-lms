@@ -8,7 +8,7 @@ from .historical_recording_views import (
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
-    CourseViewSet, ModuleViewSet, VideoLessonViewSet, AdminEnrollmentViewSet, LiveClassViewSet, LiveBatchViewSet,
+    CourseViewSet, ModuleViewSet, ModuleMaterialViewSet, VideoLessonViewSet, AdminEnrollmentViewSet, LiveClassViewSet, LiveBatchViewSet,
     TeacherAvailabilityViewSet, AssessmentViewSet, AssessmentAttemptViewSet, CertificateViewSet, AssignmentViewSet,
     AssignmentSubmissionViewSet, AdminCertificateListView, AdminCertificateStatusView, AdminAssignmentListView,
     CertificateTemplateView,
@@ -43,6 +43,8 @@ router.register(r'certificates', CertificateViewSet, basename='certificate')
 # viewset's own docstring in courses/views.py for why.
 router.register(r'assignments', AssignmentViewSet, basename='assignment')
 router.register(r'assignment-submissions', AssignmentSubmissionViewSet, basename='assignment-submission')
+# Study materials inside modules -- see ModuleMaterialViewSet.
+router.register(r'materials', ModuleMaterialViewSet, basename='module-material')
 router.register(r'', CourseViewSet, basename='course')
 
 urlpatterns = [
