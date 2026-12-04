@@ -84,7 +84,8 @@ export default function PwaSetup() {
     setInstallEvent(null);
   };
 
-  if ((!installEvent && !showIosHint) || HIDDEN_ON.includes(pathname)) return null;
+  // Never over the buttons of somebody writing an exam.
+  if ((!installEvent && !showIosHint) || HIDDEN_ON.includes(pathname) || pathname.startsWith("/exams/attempt/")) return null;
 
   return (
     <div

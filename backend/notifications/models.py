@@ -11,6 +11,7 @@ class NotificationType(models.TextChoices):
     CERTIFICATE = 'CERTIFICATE', 'Certificate'
     LIVE_CLASS = 'LIVE_CLASS', 'Live Class'
     ASSIGNMENT = 'ASSIGNMENT', 'Assignment'
+    EXAM = 'EXAM', 'Exam'
 
 class Notification(models.Model):
     recipient = models.ForeignKey(

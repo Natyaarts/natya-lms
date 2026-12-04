@@ -23,6 +23,7 @@ export default function AppHeader() {
   if (pathname.startsWith("/admin")) return null; // Admin dashboard uses its own sidebar layout
   if (pathname === "/login" || pathname === "/register" || pathname === "/verify") return null; // Clean auth card screens
   if (pathname.endsWith("/learn")) return null; // Theater mode recorded-class video player
+  if (pathname.startsWith("/exams/attempt/")) return null; // Writing an exam: its own bar with the time left
 
   // Specialized minimal header for Onboarding flow
   if (pathname === "/onboarding") {
@@ -40,7 +41,7 @@ export default function AppHeader() {
     { name: "Bundles", href: "/bundles" },
     { name: "My Learning", href: "/dashboard" },
     { name: "Live Classes", href: "/live-classes" },
-    ...(isAuthenticated ? [{ name: "Messages", href: "/chat" }] : []),
+    ...(isAuthenticated ? [{ name: "Exams", href: "/exams" }, { name: "Messages", href: "/chat" }] : []),
   ];
 
   const isLinkActive = (href: string) => {

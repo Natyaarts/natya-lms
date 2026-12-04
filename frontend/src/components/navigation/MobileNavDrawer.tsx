@@ -19,7 +19,8 @@ import {
   LogOut,
   LogIn,
   UserPlus,
-  MessageSquare
+  MessageSquare,
+  ClipboardList
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
@@ -162,6 +163,21 @@ export default function MobileNavDrawer({ isOpen, onClose }: MobileNavDrawerProp
                 <Video className="w-4 h-4" />
                 <span>Live Classes</span>
               </Link>
+
+              {isAuthenticated && (
+                <Link
+                  href="/exams"
+                  onClick={onClose}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                    isActive("/exams")
+                      ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
+                      : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <ClipboardList className="w-4 h-4" />
+                  <span>Exams</span>
+                </Link>
+              )}
 
               <Link
                 href="/notifications"

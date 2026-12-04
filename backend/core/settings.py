@@ -86,6 +86,7 @@ INSTALLED_APPS = [
     'finance',
     'billing',
     'chat',
+    'exams',
     
     # Auth
     'rest_framework.authtoken',

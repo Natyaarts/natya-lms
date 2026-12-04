@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import Count, F, Q
 
 from courses.models import CourseAccessPause, LiveBatch, LiveBatchStudent
+from courses.services.class_lists import without_extra_batches
 from courses.services.course_pause import is_course_paused, paused_student_ids
 
 from .models import Conversation, ConversationParticipant, ConversationType, Message
@@ -224,9 +225,8 @@ def teacher_groups(user):
     """
     The classes this user teaches that have students, for the Chat page.
 
-    Scheduling a class can leave an extra batch behind (same course, same teacher, same
-    students or only some of them). Such a batch is not offered as a second group unless
-    somebody already opened it.
+    An accidental extra batch (see without_extra_batches) is not offered as a second group
+    unless somebody already opened it.
     """
     batches = list(
         LiveBatch.objects.filter(pk__in=_taught_batches(user).values("pk")).select_related("course").order_by("id")
@@ -251,16 +251,7 @@ def teacher_groups(user):
         .values_list("batch_id", "id")
     }
 
-    kept = []
-    seen = {}
-    with_students = [b for b in batches if students.get(b.id)]
-    # Opened groups first, then the fullest batch, then the oldest.
-    for b in sorted(with_students, key=lambda b: (b.id not in conversations, -len(students[b.id]), b.id)):
-        twins = seen.setdefault((b.course_id, b.instructor_id, b.batch_type), [])
-        if b.id not in conversations and any(students[b.id] <= students[t] for t in twins):
-            continue
-        twins.append(b.id)
-        kept.append(b)
+    kept = without_extra_batches(batches, students, keep=conversations)
 
     groups_in_course = {}
     for b in kept:

@@ -130,6 +130,7 @@ export default function AdminLayout({
     invoices: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 2h11l5 5v13a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>,
     teachersMentors: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/><path d="m16 11 2 2 4-4"/></svg>,
     assignments: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>,
+    exams: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>,
     certificates: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>,
     subscriptions: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>,
     earnings: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>,
@@ -168,6 +169,7 @@ export default function AdminLayout({
             { name: "Teachers/Mentors", href: "/admin/teachers-mentors", icon: icons.teachersMentors },
             { name: "Courses", href: "/admin/courses", icon: icons.courses },
             { name: "Live Classes", href: "/admin/live-classes", icon: icons.liveClasses },
+            { name: "Exams", href: "/admin/exams", icon: icons.exams },
             { name: "Assignments", href: "/admin/assignments", icon: icons.assignments },
             { name: "Certificates", href: "/admin/certificates", icon: icons.certificates },
           ],
@@ -218,6 +220,7 @@ export default function AdminLayout({
             { name: "My Courses", href: "/admin/courses", icon: icons.courses },
             { name: "My Students", href: "/admin/students", icon: icons.users },
             { name: "Live Classes", href: "/admin/live-classes", icon: icons.liveClasses },
+            { name: "Exams", href: "/admin/exams", icon: icons.exams },
             { name: "Chat", href: "/admin/messages", icon: icons.chat },
             { name: "Availability", href: "/admin/availability", icon: icons.availability },
             { name: "My Earnings", href: "/admin/my-earnings", icon: icons.payouts },
@@ -337,7 +340,8 @@ export default function AdminLayout({
             <span className="hidden sm:inline hover:text-white cursor-pointer transition-colors">Admin</span>
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="hidden sm:block mx-2 text-zinc-600 shrink-0"><path d="m9 18 6-6-6-6"/></svg>
             <span className="text-zinc-100 capitalize truncate">
-              {pathname === '/admin' ? 'Overview' : pathname.split('/').pop()?.replace(/-/g, ' ')}
+              {/* The page's name, not the number at the end of /admin/exams/12 */}
+              {pathname === '/admin' ? 'Overview' : pathname.split('/').filter((part) => part && !/^\d+$/.test(part)).pop()?.replace(/-/g, ' ')}
             </span>
           </div>
           

@@ -33,6 +33,7 @@ describe("staff portal menu", () => {
     render(<AdminLayout>page</AdminLayout>);
     const chat = await screen.findByRole("link", { name: /Chat/ });
     expect(chat.getAttribute("href")).toBe("/admin/messages");
+    expect(screen.getByRole("link", { name: "Exams" }).getAttribute("href")).toBe("/admin/exams");
     expect(await screen.findByLabelText("3 unread messages")).toBeTruthy();
   });
 
@@ -49,6 +50,8 @@ describe("staff portal menu", () => {
     signedInAs({ id: 2, first_name: "Meera", is_mentor: true });
     render(<AdminLayout>page</AdminLayout>);
     expect((await screen.findByRole("link", { name: /Chat/ })).getAttribute("href")).toBe("/admin/messages");
+    // Exams are for teachers and admins.
+    expect(screen.queryByRole("link", { name: "Exams" })).toBeNull();
     expect(screen.getByRole("link", { name: "Exit to App" }).getAttribute("href")).toBe("/dashboard");
   });
 
@@ -56,6 +59,7 @@ describe("staff portal menu", () => {
     signedInAs({ id: 3, first_name: "Admin", is_staff: true, is_teacher: true });
     render(<AdminLayout>page</AdminLayout>);
     expect((await screen.findByRole("link", { name: "Chat Management" })).getAttribute("href")).toBe("/admin/chat");
+    expect(screen.getByRole("link", { name: "Exams" }).getAttribute("href")).toBe("/admin/exams");
     expect(screen.queryByRole("link", { name: "Chat" })).toBeNull();
     expect(screen.getByRole("link", { name: "Exit to App" }).getAttribute("href")).toBe("/dashboard");
     expect(calls("unread-count")).toHaveLength(0);

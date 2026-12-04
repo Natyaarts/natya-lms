@@ -47,6 +47,7 @@ describe("Navigation Components", () => {
     expect(screen.getByText("My Learning")).toBeDefined();
     expect(screen.getByText("Live Classes")).toBeDefined();
     expect(screen.getByText("Messages")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Exams" }).getAttribute("href")).toBe("/exams");
     expect(screen.getByTestId("notification-bell")).toBeDefined();
   });
 
