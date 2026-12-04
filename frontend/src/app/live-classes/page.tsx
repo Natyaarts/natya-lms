@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Video, Calendar as CalendarIcon, List as ListIcon, ExternalLink, PlayCircle, CheckCircle2, Play, Film, X, Copy, Clock, FileText, Star, BookOpen, Sparkles, Loader2, MessageSquare } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import MonthCalendar from "@/components/live-classes/MonthCalendar";
+import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 
@@ -24,7 +25,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default function StudentLiveClassesPage() {
-  const [tab, setTab] = useState<"today" | "upcoming" | "completed" | "cancelled">("upcoming");
+  const [tab, setTab] = useState<"upcoming" | "completed" | "cancelled">("upcoming");
   const [view, setView] = useState<"list" | "calendar">("list");
   // History tab: this LMS's past classes, or recordings imported from the previous LMS.
   const [historySource, setHistorySource] = useState<"live" | "earlier">("live");
@@ -72,11 +73,31 @@ export default function StudentLiveClassesPage() {
     setLoading(true);
     setError("");
     try {
-      let path = "";
-      if (tab === "today") path = "/api/courses/live-classes/today/?page_size=100";
-      else if (tab === "upcoming") path = "/api/courses/live-classes/upcoming/?page_size=100";
-      else if (tab === "completed") path = "/api/courses/live-classes/history/?page_size=100";
-      else path = "/api/courses/live-classes/?status=CANCELLED&page_size=100";
+      // "Today & Upcoming" is one tab: today's classes (so a class held
+      // earlier today stays reachable) plus every upcoming/live class,
+      // merged without duplicates, earliest first.
+      if (tab === "upcoming") {
+        const asList = async (res: Response) => {
+          if (!res.ok) return [];
+          const data = await res.json();
+          return Array.isArray(data) ? data : data.results || [];
+        };
+        const [todayRes, upRes] = await Promise.all([
+          authedFetch("/api/courses/live-classes/today/?page_size=100"),
+          authedFetch("/api/courses/live-classes/upcoming/?page_size=100"),
+        ]);
+        if (!todayRes.ok && !upRes.ok) {
+          setError("Failed to load your live classes.");
+          return;
+        }
+        setClasses(mergeTodayAndUpcoming(await asList(todayRes), await asList(upRes)));
+        return;
+      }
+
+      const path =
+        tab === "completed"
+          ? "/api/courses/live-classes/history/?page_size=100"
+          : "/api/courses/live-classes/?status=CANCELLED&page_size=100";
 
       const res = await authedFetch(path);
       if (res.ok) {
@@ -226,7 +247,7 @@ export default function StudentLiveClassesPage() {
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <div className="w-full sm:w-auto overflow-x-auto scrollbar-none pb-1">
             <div className="flex gap-1.5 sm:gap-2 p-1 bg-zinc-950 border border-white/5 rounded-xl w-max">
-              {(["today", "upcoming", "completed", "cancelled"] as const).map((t) => (
+              {(["upcoming", "completed", "cancelled"] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => setTab(t)}
@@ -234,7 +255,7 @@ export default function StudentLiveClassesPage() {
                     tab === t ? "bg-[#facc15] text-black shadow-sm" : "text-zinc-400 hover:text-white"
                   }`}
                 >
-                  {t === "completed" ? "History / Past" : t}
+                  {t === "upcoming" ? "Today & Upcoming" : t === "completed" ? "History / Past" : t}
                 </button>
               ))}
             </div>
@@ -279,7 +300,7 @@ export default function StudentLiveClassesPage() {
           <div className="text-center py-20 text-red-400 text-sm">{error}</div>
         ) : classes.length === 0 ? (
           <div className="text-center py-20 bg-[#0a0a0a] border border-white/10 rounded-3xl text-zinc-400 text-sm">
-            No {tab} live classes.
+            {tab === "upcoming" ? "No classes today or coming up." : tab === "completed" ? "No past live classes." : "No cancelled live classes."}
           </div>
         ) : (
           <div className="space-y-3">
