@@ -4,6 +4,29 @@ from rest_framework import serializers
 from .models import Course, Module, VideoLesson, TranslatedAudio, LessonProgress, LiveClass, LiveBatch, LiveBatchStudent, LiveClassReport, CourseInstructor, Assessment, Question, QuestionOption, AssessmentAttempt, AssessmentAnswerOptionSnapshot, Certificate, CertificateTemplate, Assignment, AssignmentSubmission, VideoProtectionSetting
 from .languages import get_language_name
 
+# Students can join a live class from this many minutes before its scheduled
+# start until its scheduled end (the website's long-standing rule).
+LIVE_CLASS_JOIN_EARLY_MINUTES = 10
+
+
+def student_join_window_open(live_class, now=None):
+    """
+    True while a student may join: the teacher started it from the LMS (LIVE),
+    or it is between LIVE_CLASS_JOIN_EARLY_MINUTES before its scheduled start
+    and its scheduled end. Starting a meeting directly in Zoom leaves the
+    stored status SCHEDULED, so time decides as well as status.
+    """
+    from datetime import timedelta
+    from django.utils import timezone
+    if live_class.status == LiveClass.ClassStatus.LIVE:
+        return True
+    if live_class.status != LiveClass.ClassStatus.SCHEDULED or not live_class.scheduled_start:
+        return False
+    now = now or timezone.now()
+    start = live_class.scheduled_start
+    end = start + timedelta(minutes=live_class.duration_minutes or 60)
+    return start - timedelta(minutes=LIVE_CLASS_JOIN_EARLY_MINUTES) <= now < end
+
 User = get_user_model()
 
 
@@ -817,14 +840,34 @@ class LiveClassSerializer(serializers.ModelSerializer):
                 if not instance.batch or not teaches_live_class(user, instance):
                     ret['meeting_url'] = None
             else:
-                # Student can see meeting_url only if assigned to this batch
+                # A student sees the join link only for a class they're entitled
+                # to -- mirroring LiveClassViewSet.get_queryset's student scoping
+                # and the join_class permission (courses/views.py): a batch they
+                # are assigned to, or a batchless (course-level) class in a course
+                # they are enrolled in. Without the enrolment arm, a batchless
+                # class appeared in the student's list with no Join link, even
+                # though join_class already permits enrolled students to join it.
+                from courses.models import LiveBatchStudent, Enrollment
                 if instance.batch:
-                    from courses.models import LiveBatchStudent
-                    is_assigned = LiveBatchStudent.objects.filter(batch=instance.batch, student=user).exists()
-                    if not is_assigned:
-                        ret['meeting_url'] = None
+                    entitled = LiveBatchStudent.objects.filter(batch=instance.batch, student=user).exists()
+                elif instance.course:
+                    entitled = Enrollment.objects.filter(course=instance.course, user=user).exists()
                 else:
+                    entitled = False
+                if not entitled:
                     ret['meeting_url'] = None
+                # What students see, on the website and every app version
+                # (the installed app shows "Join Now" only for LIVE, and an
+                # "Open Meeting Link" button for SCHEDULED with a link):
+                # "Upcoming" with no join option until the class opens, then
+                # live with the Join link -- also when the teacher started the
+                # meeting straight in Zoom, which leaves the stored status
+                # SCHEDULED. Joining itself goes through join_class, unchanged.
+                if instance.status in (LiveClass.ClassStatus.SCHEDULED, LiveClass.ClassStatus.LIVE):
+                    if student_join_window_open(instance):
+                        ret['status'] = LiveClass.ClassStatus.LIVE.value
+                    else:
+                        ret['meeting_url'] = None
         else:
             ret['meeting_url'] = None
 

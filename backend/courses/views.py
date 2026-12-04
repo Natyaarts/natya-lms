@@ -1882,7 +1882,47 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         if student_id:
             queryset = queryset.filter(batch__students__student_id=student_id).distinct()
 
+        if self.action == 'list' and self._is_student_request() and not self.request.query_params.get('status'):
+            return self._student_list_order(queryset)
         return queryset.order_by('scheduled_start', 'id')
+
+    def _is_student_request(self):
+        user = self.request.user
+        return bool(
+            user and user.is_authenticated
+            and not (user.is_superuser or user.is_staff
+                     or getattr(user, 'is_teacher', False) or getattr(user, 'is_mentor', False))
+        )
+
+    @staticmethod
+    def _student_list_order(queryset):
+        """
+        The plain list as students need it: live classes first, then today's and
+        upcoming scheduled classes (soonest first), then everything else (most
+        recent first). The installed Android app (1.0.6) reads only the first
+        page of this list, oldest first -- so a student with more than one page
+        of past classes never saw today's class or its Join button.
+        Staff, teachers and status-filtered requests keep the scheduled_start order.
+        """
+        from django.db.models import Case, DateTimeField, F, IntegerField, Value, When
+        import datetime as _dt
+
+        today_start = timezone.make_aware(_dt.datetime.combine(timezone.localdate(), _dt.time.min))
+        queryset = queryset.annotate(
+            list_bucket=Case(
+                When(status=LiveClass.ClassStatus.LIVE, then=Value(0)),
+                When(status=LiveClass.ClassStatus.SCHEDULED, scheduled_start__gte=today_start, then=Value(1)),
+                default=Value(2),
+                output_field=IntegerField(),
+            ),
+            upcoming_start=Case(
+                When(status=LiveClass.ClassStatus.LIVE, then='scheduled_start'),
+                When(status=LiveClass.ClassStatus.SCHEDULED, scheduled_start__gte=today_start, then='scheduled_start'),
+                default=None,
+                output_field=DateTimeField(),
+            ),
+        )
+        return queryset.order_by('list_bucket', F('upcoming_start').asc(nulls_last=True), '-scheduled_start', '-id')
 
     def create(self, request, *args, **kwargs):
         """

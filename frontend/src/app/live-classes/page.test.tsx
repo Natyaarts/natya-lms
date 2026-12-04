@@ -69,6 +69,26 @@ describe("student Live Classes tabs", () => {
     expect(await screen.findByText("No classes today or coming up.")).toBeInTheDocument();
   });
 
+  it("shows Join Now for an open class and Upcoming (no join) before a class opens", async () => {
+    mockApi({
+      "/api/auth/user/": USER,
+      "/api/courses/live-classes/today/": page([{ ...TODAY, meeting_url: "https://example.com/m/1" }]),
+      // Not open yet: the server sends no meeting link to students.
+      "/api/courses/live-classes/upcoming/": page([{ ...UP, meeting_url: null }]),
+    });
+    render(<StudentLiveClassesPage />);
+    await screen.findByText("Morning adavu");
+
+    const join = screen.getByRole("button", { name: /Join Now/ });
+    expect(join).toBeEnabled();
+    expect(screen.getByText("LIVE NOW")).toBeInTheDocument();
+
+    expect(screen.getByText("UPCOMING")).toBeInTheDocument();
+    expect(screen.getByText("Upcoming")).toBeInTheDocument();
+    // Only the open class has a join button.
+    expect(screen.getAllByRole("button", { name: /Join/ })).toHaveLength(1);
+  });
+
   it("still loads past classes under History / Past", async () => {
     const calls = mockApi({
       "/api/auth/user/": USER,

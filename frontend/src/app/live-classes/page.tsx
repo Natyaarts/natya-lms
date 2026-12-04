@@ -24,6 +24,14 @@ const STATUS_STYLE: Record<string, string> = {
   CANCELLED: "bg-red-500/10 text-red-400 border border-red-500/20",
 };
 
+// For students the server reports a class as LIVE once it opens for joining
+// (also when the teacher started it directly in Zoom), and as SCHEDULED with
+// no meeting link before that.
+const STATUS_LABEL: Record<string, string> = {
+  SCHEDULED: "UPCOMING",
+  LIVE: "LIVE NOW",
+};
+
 export default function StudentLiveClassesPage() {
   const [tab, setTab] = useState<"upcoming" | "completed" | "cancelled">("upcoming");
   const [view, setView] = useState<"list" | "calendar">("list");
@@ -309,7 +317,7 @@ export default function StudentLiveClassesPage() {
                 <div>
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <h3 className="font-bold text-white text-base">{lc.title}</h3>
-                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded ${STATUS_STYLE[lc.status] || ""}`}>{lc.status}</span>
+                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded ${STATUS_STYLE[lc.status] || ""}`}>{STATUS_LABEL[lc.status] || lc.status}</span>
                     {tab === "completed" && attendanceById[lc.id] && (
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className={`px-2 py-0.5 text-[10px] font-bold rounded flex items-center gap-1 ${
@@ -362,6 +370,11 @@ export default function StudentLiveClassesPage() {
                     >
                       <PlayCircle className="w-4 h-4" /> {lc.status === "LIVE" ? (isAdmin && lc.host_url ? "Start as Host" : "Join Now") : (isAdmin && lc.host_url ? "Start Class" : "Join")}
                     </button>
+                  )}
+                  {lc.status === "SCHEDULED" && !lc.host_url && !lc.meeting_url && (
+                    <span className="px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 bg-zinc-800 text-zinc-300 border border-white/10">
+                      <Clock className="w-4 h-4" /> Upcoming
+                    </span>
                   )}
                   {lc.status === "COMPLETED" && (lc.report_visible_to_students || lc.report) && (
                     <button
