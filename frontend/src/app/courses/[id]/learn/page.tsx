@@ -9,6 +9,7 @@ import {
   FileText, RotateCcw, Award
 } from "lucide-react";
 import WebVideoPlayer from "@/components/player/WebVideoPlayer";
+import { hasCourseWork } from "@/lib/myCourse";
 
 // Phase 4.3: assessment status -> badge label/color + CTA label/href,
 // reusing the exact status values ModuleSerializer.get_assessments
@@ -372,11 +373,11 @@ export default function CourseLearnPage() {
       {/* Sidebar: Curriculum */}
       <div className="order-2 md:order-1 w-full md:w-80 bg-gradient-to-b from-zinc-950 to-black border-t md:border-t-0 md:border-r border-white/5 flex flex-col md:h-full md:overflow-hidden shrink-0">
         <div className="p-5 border-b border-white/5 shrink-0 bg-white/[0.02]">
-          <Link href="/dashboard" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white text-sm mb-4 font-medium transition-colors group">
+          <Link href={`/my-courses/${id}`} className="inline-flex items-center gap-2 text-zinc-400 hover:text-white text-sm mb-4 font-medium transition-colors group">
             <span className="w-7 h-7 rounded-full bg-white/5 group-hover:bg-white/10 flex items-center justify-center transition-colors">
               <ChevronLeft className="w-4 h-4" />
             </span>
-            Back to Dashboard
+            Back to course
           </Link>
           <h2 className="font-bold text-lg leading-tight tracking-tight">{course.title}</h2>
           {flatLessons.length > 0 && (
@@ -386,8 +387,10 @@ export default function CourseLearnPage() {
           )}
           {/* Phase 4.5: real, backend-derived course completion -- null
               (no course access, or anonymous) simply renders nothing,
-              never a fabricated 0%. */}
-          {typeof course.completion_percentage === "number" && (
+              never a fabricated 0%. A course with no lessons or tests
+              (most live courses) is reported as 100% complete, which
+              means nothing, so it shows no progress at all. */}
+          {typeof course.completion_percentage === "number" && hasCourseWork(course) && (
             <div className="mt-3">
               <div className="flex items-center justify-between text-[11px] font-semibold mb-1">
                 <span className={course.is_completed ? "text-green-400" : "text-zinc-400"}>
@@ -636,9 +639,18 @@ export default function CourseLearnPage() {
             </div>
           )
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center text-zinc-600 bg-[#050505]">
+          <div className="w-full h-full flex flex-col items-center justify-center text-zinc-600 bg-[#050505] p-6 text-center">
             <Play className="w-16 h-16 mb-6 opacity-20" />
-            <p className="text-lg font-medium">Select a lesson to start learning.</p>
+            {flatLessons.length > 0 ? (
+              <p className="text-lg font-medium">Select a lesson to start learning.</p>
+            ) : (
+              <>
+                <p className="text-lg font-medium">This course has no lessons.</p>
+                <Link href={`/my-courses/${id}`} className="mt-3 text-sm font-semibold text-[#facc15] hover:underline">
+                  See its classes and recordings
+                </Link>
+              </>
+            )}
           </div>
         )}
       </div>

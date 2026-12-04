@@ -65,7 +65,7 @@ export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: Mobi
   const portalLabel = isAdmin ? "Admin Dashboard" : isTeacher ? "Instructor Portal" : null;
 
   const isActive = (href: string) => {
-    if (href === "/dashboard") return pathname === "/dashboard";
+    if (href === "/dashboard") return pathname === "/dashboard" || pathname.startsWith("/my-courses/");
     return pathname.startsWith(href);
   };
 

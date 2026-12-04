@@ -47,7 +47,7 @@ export default function AppHeader() {
   ];
 
   const isLinkActive = (href: string) => {
-    if (href === "/dashboard") return pathname === "/dashboard";
+    if (href === "/dashboard") return pathname === "/dashboard" || pathname.startsWith("/my-courses/");
     if (href === "/chat") return pathname.startsWith("/chat");
     return pathname.startsWith(href);
   };

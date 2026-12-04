@@ -7,6 +7,7 @@ import { motion } from "framer-motion";
 import { MessageSquare } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import PausedCoursesNotice from "@/components/PausedCoursesNotice";
+import { hasCourseWork, isLiveCourse } from "@/lib/myCourse";
 
 export default function Dashboard() {
   const { user, loading: authLoading } = useAuth();
@@ -111,7 +112,7 @@ export default function Dashboard() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {courses.map((course) => (
-                    <Link key={course.id} href={`/courses/${course.id}/learn`}>
+                    <Link key={course.id} href={`/my-courses/${course.id}`}>
                       <motion.div
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -137,13 +138,19 @@ export default function Dashboard() {
                               access, or anonymous) renders no badge/bar fill
                               at all rather than a misleading number --
                               no fallback progress is invented client-side. */}
-                          {/* Phase 4.6: the card itself already links to
-                              /courses/<id>/learn, which shows the actual
-                              "View Your Certificate" action once there --
-                              this badge can't be a second, nested link,
-                              so it just signals that a certificate is
-                              now available. */}
-                          {course.is_completed ? (
+                          {/* The card opens the student's course page
+                              (/my-courses/<id>). Progress and "Certificate
+                              Ready" only mean something for a course with
+                              lessons or tests: one without (most live
+                              courses) is reported as 100% complete, so it
+                              shows "Live course" instead. */}
+                          {!hasCourseWork(course) ? (
+                            isLiveCourse(course) && (
+                              <div className="absolute bottom-4 left-4 bg-black/60 backdrop-blur px-3 py-1 rounded-full text-xs font-medium border border-white/10">
+                                Live course
+                              </div>
+                            )
+                          ) : course.is_completed ? (
                             <div className="absolute bottom-4 left-4 bg-green-500/80 backdrop-blur px-3 py-1 rounded-full text-xs font-semibold border border-white/10 text-black">
                               🎓 Certificate Ready
                             </div>
@@ -156,12 +163,14 @@ export default function Dashboard() {
                         <div className="p-6 flex flex-col grow">
                           <h3 className="text-xl font-bold mb-2 group-hover:text-[#facc15] transition-colors">{course.title}</h3>
                           <p className="text-zinc-400 text-sm mb-6 line-clamp-2 grow">{course.description}</p>
-                          <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden mb-2">
-                            <div
-                              className="bg-[#facc15] h-full"
-                              style={{ width: `${typeof course.completion_percentage === "number" ? course.completion_percentage : 0}%` }}
-                            />
-                          </div>
+                          {hasCourseWork(course) && (
+                            <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden mb-2">
+                              <div
+                                className="bg-[#facc15] h-full"
+                                style={{ width: `${typeof course.completion_percentage === "number" ? course.completion_percentage : 0}%` }}
+                              />
+                            </div>
+                          )}
                         </div>
                       </motion.div>
                     </Link>
