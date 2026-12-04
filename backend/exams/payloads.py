@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from .access import class_labels, display_name
 from .marking import answers_visible, result_visible, review_visible
-from .models import ZERO, ExamAttempt
+from .models import ZERO, ExamAttempt, ExamQuestion
 
 
 # Links to files are private and end by themselves; these last for a long exam or an evening of marking.
@@ -65,18 +65,55 @@ def teacher_exam(exam, now, labels=None):
     }
 
 
-def question(q, request, key=False):
+def shuffled(items, seed, question_id, never=None):
+    """
+    The same order every time this paper is opened, different from paper to paper. `never`:
+    the order the items must not come in (the right order of a Put-in-order question).
+    """
+    items = list(items)
+    random.Random(f"exam-question-{seed}-{question_id}").shuffle(items)
+    if never is not None and len(items) > 1 and [i["id"] for i in items] == never:
+        items = items[1:] + items[:1]
+    return items
+
+
+def question(q, request, key=False, seed=None):
+    """
+    key: with the right answers (teachers, and students once their result shows them).
+    seed: the paper's id. Items to match or put in order are mixed up differently for each paper.
+    """
+    T = ExamQuestion.Type
+    stored = q.options or []
     data = {
         "id": q.id,
         "type": q.type,
         "text": q.text,
         "marks": q.marks,
         "image_url": media_url(q.image, request),
-        "options": [{"id": o["id"], "text": o["text"]} for o in q.options],
+        "options": [],
     }
+    if q.is_choice:
+        data["options"] = [{"id": o["id"], "text": o["text"]} for o in stored]
+        if key:
+            for option, o in zip(data["options"], stored):
+                option["correct"] = bool(o.get("correct"))
+    elif q.type == T.BLANK:
+        # How many blanks there are, and nothing else.
+        data["options"] = [{"id": o["id"], **({"answers": o["answers"]} if key else {})} for o in stored]
+    elif q.type == T.MATCH:
+        data["options"] = [
+            {"id": o["id"], "text": o["text"], **({"match": o["match"], "match_id": o["match_id"]} if key else {})}
+            for o in stored
+        ]
+        choices = [{"id": o["match_id"], "text": o["match"]} for o in stored]
+        data["choices"] = sorted(choices, key=lambda c: c["id"]) if seed is None else shuffled(choices, seed, q.id)
+    elif q.type == T.ORDER:
+        items = [{"id": o["id"], "text": o["text"]} for o in stored]
+        # The stored order is the right order.
+        data["options"] = items if key else shuffled(items, seed, q.id, never=[o["id"] for o in stored])
+    elif q.type == T.NUMBER and key:
+        data["options"] = [dict(o) for o in stored]
     if key:
-        for option, stored in zip(data["options"], q.options):
-            option["correct"] = bool(stored.get("correct"))
         data["explanation"] = q.explanation
     return data
 
@@ -93,9 +130,14 @@ def _answers(attempt):
 
 
 def _given(answer, request, marks=False):
-    data = {"selected": [], "text": "", "files": []}
+    data = {"selected": [], "text": "", "response": [], "files": []}
     if answer:
-        data = {"selected": answer.selected, "text": answer.text, "files": _files(answer, request)}
+        data = {
+            "selected": answer.selected,
+            "text": answer.text,
+            "response": answer.response or [],
+            "files": _files(answer, request),
+        }
     if marks:
         data["marks"] = answer.marks if answer else None
         data["feedback"] = answer.feedback if answer else ""
@@ -123,7 +165,7 @@ def writing_paper(attempt, request):
         "exam": _base(attempt.exam, timezone.now()),
         **clock(attempt),
         "questions": [
-            {**question(q, request), "answer": _given(answers.get(q.id), request)}
+            {**question(q, request, seed=attempt.id), "answer": _given(answers.get(q.id), request)}
             for q in _ordered_questions(attempt)
         ],
     }
@@ -158,7 +200,7 @@ def finished_paper(attempt, request):
         answers = _answers(attempt)
         key = answers_visible(attempt, now)
         data["questions"] = [
-            {**question(q, request, key=key), "answer": _given(answers.get(q.id), request, marks=True)}
+            {**question(q, request, key=key, seed=attempt.id), "answer": _given(answers.get(q.id), request, marks=True)}
             for q in _ordered_questions(attempt)
         ]
     return data

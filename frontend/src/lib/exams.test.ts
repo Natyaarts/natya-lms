@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  countBlanks,
+  defaultQuestionType,
   examFacts,
+  isLive,
+  parseNumber,
+  splitAnswers,
+  splitAtBlanks,
   fmtLeft,
   fmtMarks,
   fmtRange,
@@ -97,9 +103,28 @@ describe("a student's list", () => {
 });
 
 describe("question types", () => {
-  it("an MCQ test only has questions with options", () => {
-    expect(questionTypesFor("MCQ").map((t) => t.value)).toEqual(["SINGLE", "MULTIPLE"]);
-    expect(questionTypesFor("MOCK")).toHaveLength(5);
+  it("each kind of exam has its own question types", () => {
+    const types = (kind: Parameters<typeof questionTypesFor>[0]) => questionTypesFor(kind).map((t) => t.value);
+    expect(types("MCQ")).toEqual(["SINGLE", "MULTIPLE", "BLANK", "MATCH", "ORDER", "NUMBER"]);
+    expect(types("VIDEO")).toEqual(["SHORT", "LONG", "FILE", "AUDIO", "VIDEO"]);
+    expect(types("AUDIO")).toEqual(types("ASSIGNMENT"));
+    expect(types("MOCK")).toHaveLength(11);
+    expect(types("WRITTEN")).toHaveLength(11);
+    expect(types("VIVA")).toEqual([]);
+    expect([defaultQuestionType("VIDEO"), defaultQuestionType("AUDIO"), defaultQuestionType("ASSIGNMENT"), defaultQuestionType("MCQ")])
+      .toEqual(["VIDEO", "AUDIO", "LONG", "SINGLE"]);
+    expect([isLive("PRACTICAL"), isLive("VIVA"), isLive("VIDEO")]).toEqual([true, true, false]);
+  });
+
+  it("blanks, numbers and accepted answers", () => {
+    expect(countBlanks("By ___ in _____.")).toBe(2);
+    expect(countBlanks("Two __ underscores are not a blank")).toBe(0);
+    expect(splitAtBlanks("By ___ in ___.")).toEqual(["By ", " in ", "."]);
+    expect(parseNumber(" 1,200.5 ")).toBe(1200.5);
+    expect(parseNumber(".5")).toBe(0.5);
+    expect(parseNumber("eight")).toBeNull();
+    expect(parseNumber("1e5")).toBeNull();
+    expect(splitAnswers(" Bharata / Bharata Muni / ")).toEqual(["Bharata", "Bharata Muni"]);
   });
 });
 

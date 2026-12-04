@@ -3,9 +3,20 @@ import { getCsrfToken } from "@/lib/chatApi";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-export type ExamKind = "MCQ" | "MOCK" | "WRITTEN" | "PRACTICAL";
+export type ExamKind = "MCQ" | "MOCK" | "WRITTEN" | "VIDEO" | "AUDIO" | "ASSIGNMENT" | "PRACTICAL" | "VIVA";
 export type ExamPhase = "DRAFT" | "UPCOMING" | "OPEN" | "ENDED";
-export type QuestionType = "SINGLE" | "MULTIPLE" | "SHORT" | "LONG" | "FILE";
+export type QuestionType =
+  | "SINGLE"
+  | "MULTIPLE"
+  | "BLANK"
+  | "MATCH"
+  | "ORDER"
+  | "NUMBER"
+  | "SHORT"
+  | "LONG"
+  | "FILE"
+  | "AUDIO"
+  | "VIDEO";
 
 export interface ExamBase {
   id: number;
@@ -25,11 +36,24 @@ export interface ExamBase {
   total_marks: number | null;
 }
 
+/**
+ * An option of a choice question, a blank, a pair (its left side), an item to put in order,
+ * or the number of a Number question. The answer key (correct, answers, match, match_id,
+ * value, tolerance) is only sent to teachers, and to students once their result shows it.
+ */
 export interface ExamOption {
   id: number;
-  text: string;
-  /** Only sent to teachers, and to students once their result may show it. */
+  /** Not for blanks and numbers. */
+  text?: string;
   correct?: boolean;
+  /** Fill in the blanks: the accepted answers. */
+  answers?: string[];
+  /** Match the pairs: the right side, and its id among the choices. */
+  match?: string;
+  match_id?: number;
+  /** Number answer. */
+  value?: string;
+  tolerance?: string;
 }
 
 export interface ExamQuestion {
@@ -39,6 +63,8 @@ export interface ExamQuestion {
   marks: number;
   image_url: string | null;
   options: ExamOption[];
+  /** Match the pairs: the answers on the right, mixed up. */
+  choices?: { id: number; text: string }[];
   explanation?: string;
 }
 
@@ -102,7 +128,7 @@ export interface QuestionInput {
   type: QuestionType;
   text: string;
   marks: number;
-  options: { id?: number; text: string; correct: boolean }[];
+  options: Partial<ExamOption>[];
   explanation: string;
 }
 
@@ -145,9 +171,14 @@ export interface AnswerFile {
   url: string;
 }
 
+/** Fill in the blanks: what was typed in each. Match the pairs: the choice id for each item, or null. */
+export type AnswerResponse = (string | number | null)[];
+
 export interface GivenAnswer {
+  /** Choices chosen, or the items of a Put-in-order question in the student's order. */
   selected: number[];
   text: string;
+  response: AnswerResponse;
   files: AnswerFile[];
   /** Null until marked. Not sent while a paper is being written. */
   marks?: number | null;
@@ -228,7 +259,7 @@ export interface MyPaper extends Partial<Pick<PaperClock, "deadline" | "server_n
   result?: ExamResult | null;
 }
 
-export type AnswerDraft = { selected: number[] } | { text: string };
+export type AnswerDraft = { selected: number[] } | { text: string } | { response: AnswerResponse };
 
 export class ApiError extends Error {
   status: number;
@@ -396,6 +427,8 @@ export const savePaper = (
 // --- Students --------------------------------------------------------------------------------
 
 export const listMyExams = () => get<MyExam[]>("");
+/** How many exams wait for the student now (for the menu). */
+export const countMyExamsToDo = () => get<{ count: number }>("todo/");
 export const getMyExam = (id: number) => get<MyExamDetail>(`${id}/`);
 export const startExam = (id: number) => post<MyPaper>(`${id}/start/`);
 export const getAttempt = (id: number) => get<MyPaper>(`attempts/${id}/`);
@@ -406,4 +439,35 @@ export const uploadAnswerFile = (id: number, questionId: number, file: File) =>
   post<{ files: AnswerFile[] }>(`attempts/${id}/answers/${questionId}/files/`, fileForm("file", file));
 export const deleteAnswerFile = (id: number, fileId: number) =>
   request<{ files: AnswerFile[] }>("DELETE", `attempts/${id}/files/${fileId}/`);
+
+/** Bigger files than this go straight to file storage (uploadBigFile). */
+export const FORM_UPLOAD_LIMIT = 20 * 1024 * 1024;
+
+/** Sends a file to a storage link, telling how far it has got (0 to 1). */
+export function putFile(url: string, file: Blob, contentType: string, onProgress: (share: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () =>
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve()
+        : reject(new ApiError(xhr.status, "The upload did not finish. Please try again."));
+    xhr.onerror = () => reject(new ApiError(0, "The upload stopped. Please check your internet and try again."));
+    xhr.send(file);
+  });
+}
+
+/** A big recording: straight to file storage, then the server checks it and adds it to the answer. */
+export async function uploadBigFile(id: number, questionId: number, file: File, onProgress: (share: number) => void) {
+  const link = await post<{ url: string; content_type: string; token: string }>(
+    `attempts/${id}/answers/${questionId}/upload-link/`,
+    { name: file.name, size: file.size },
+  );
+  await putFile(link.url, file, link.content_type, onProgress);
+  return post<{ files: AnswerFile[] }>(`attempts/${id}/answers/${questionId}/upload-done/`, { token: link.token });
+}
 export const submitAttempt = (id: number) => post<MyPaper>(`attempts/${id}/submit/`);

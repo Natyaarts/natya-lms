@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
 import { Download, RefreshCw } from "lucide-react";
-import { downloadText, fmtMarks, fmtWhen, plural, STUDENT_STATES, studentsCsv } from "@/lib/exams";
+import { downloadText, fmtMarks, fmtWhen, isLive, plural, STUDENT_STATES, studentsCsv } from "@/lib/exams";
 import { listExamStudents, type StudentRow, type StudentState, type TeacherExamDetail } from "@/lib/examsApi";
 import PracticalMarks, { type MarksChanges } from "./PracticalMarks";
 import { cardCls, LoadProblem, PassPill, Pill, secondaryBtn, Spinner } from "./ui";
@@ -35,7 +35,7 @@ export default function StudentsTab({
   const [rows, setRows] = useState<StudentRow[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
-  const practical = exam.kind === "PRACTICAL";
+  const practical = isLive(exam.kind);
 
   const load = useCallback(async () => {
     setLoading(true);

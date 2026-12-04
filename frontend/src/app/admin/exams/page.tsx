@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, ClipboardList, Plus, Search } from "lucide-react";
 import { cardCls, inputCls, KindPill, LoadProblem, PhasePill, Pill, primaryBtn, secondaryBtn, Spinner } from "@/components/exams/ui";
-import { examFacts, fmtRange, plural } from "@/lib/exams";
+import { examFacts, fmtRange, isLive, plural } from "@/lib/exams";
 import { listExams, type ExamPage, type TeacherExam } from "@/lib/examsApi";
 
 const TABS = [
@@ -144,7 +144,7 @@ export default function TeacherExamsPage() {
 }
 
 function ExamCard({ exam }: { exam: TeacherExam }) {
-  const practical = exam.kind === "PRACTICAL";
+  const practical = isLive(exam.kind);
   return (
     <Link href={`/admin/exams/${exam.id}`} className={`${cardCls} p-5 block hover:border-[#facc15]/40 transition-colors`}>
       <div className="flex flex-wrap items-center gap-2 mb-3">

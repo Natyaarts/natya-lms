@@ -184,13 +184,108 @@ describe("questions", () => {
     const { unmount } = render(<QuestionEditor exam={exam()} onSaved={vi.fn()} onClose={vi.fn()} />);
     await press("True / False");
     expect((screen.getByLabelText("Option A") as HTMLInputElement).value).toBe("True");
-    expect(screen.getByLabelText("Type").querySelectorAll("option")).toHaveLength(2);
+    expect(screen.getByLabelText("Type").querySelectorAll("option")).toHaveLength(6);
     unmount();
     render(<QuestionEditor exam={exam({ kind: "WRITTEN" })} onSaved={vi.fn()} onClose={vi.fn()} />);
     expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("LONG");
     type("Question", "Explain abhinaya.");
     await press("Save question");
     expect(vi.mocked(api.addQuestions).mock.calls[0][1][0]).toMatchObject({ type: "LONG", options: [] });
+  });
+
+  const saved = () => vi.mocked(api.addQuestions).mock.calls.at(-1)?.[1][0];
+  const chooseType = (label: string) => {
+    const select = screen.getByLabelText("Type") as HTMLSelectElement;
+    const option = [...select.options].find((o) => o.text === label);
+    fireEvent.change(select, { target: { value: option?.value } });
+  };
+
+  it("fill in the blanks: one right answer box for each blank", async () => {
+    render(<QuestionEditor exam={exam()} onSaved={vi.fn()} onClose={vi.fn()} />);
+    chooseType("Fill in the blanks");
+    type("Question", "Who wrote it?");
+    await press("Save question");
+    expect(screen.getByRole("alert")).toHaveTextContent("Type ___ (three underscores)");
+    type("Question", "The Natya Shastra was written by");
+    await press("Add a blank to the question");
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("The Natya Shastra was written by ___");
+    type("Question", "The Natya Shastra was written by ___ in ___.");
+    type("Right answer for blank 1", "Bharata / Bharata Muni");
+    await press("Save question");
+    expect(screen.getByRole("alert")).toHaveTextContent("Blank 2: type its right answer.");
+    type("Right answer for blank 2", "Sanskrit");
+    await press("Save question");
+    expect(saved()).toMatchObject({
+      type: "BLANK",
+      options: [{ answers: ["Bharata", "Bharata Muni"] }, { answers: ["Sanskrit"] }],
+    });
+  });
+
+  it("match the pairs: each item with its answer, empty rows left out", async () => {
+    render(<QuestionEditor exam={exam()} onSaved={vi.fn()} onClose={vi.fn()} />);
+    chooseType("Match the pairs");
+    type("Question", "Match each dance with its state.");
+    type("Item 1", "Kathakali");
+    type("Right answer for item 1", "Kerala");
+    type("Item 2", "Odissi");
+    await press("Save question");
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in both sides of each pair.");
+    type("Right answer for item 2", "kerala ");
+    await press("Save question");
+    expect(screen.getByRole("alert")).toHaveTextContent("Each answer on the right must be different.");
+    type("Right answer for item 2", "Odisha");
+    await press("Save question");
+    expect(saved()).toMatchObject({
+      type: "MATCH",
+      options: [{ text: "Kathakali", match: "Kerala" }, { text: "Odissi", match: "Odisha" }],
+    });
+  });
+
+  it("put in order: the items in the order they are arranged", async () => {
+    render(<QuestionEditor exam={exam()} onSaved={vi.fn()} onClose={vi.fn()} />);
+    chooseType("Put in order");
+    type("Question", "Put the parts of a margam in order.");
+    type("Item 1", "Alarippu");
+    type("Item 2", "Varnam");
+    type("Item 3", "Jatiswaram");
+    await press("Move item 3 up");
+    await press("Save question");
+    expect(saved()?.options).toEqual([{ text: "Alarippu" }, { text: "Jatiswaram" }, { text: "Varnam" }]);
+  });
+
+  it("number answer: the number and how far off it may be", async () => {
+    render(<QuestionEditor exam={exam()} onSaved={vi.fn()} onClose={vi.fn()} />);
+    chooseType("Number answer");
+    type("Question", "How many beats are in Adi tala?");
+    type("Right number", "eight");
+    await press("Save question");
+    expect(screen.getByRole("alert")).toHaveTextContent("Type the right number");
+    type("Right number", "8");
+    await press("Save question");
+    expect(saved()).toMatchObject({ type: "NUMBER", options: [{ value: "8", tolerance: "0" }] });
+  });
+
+  it("a performance video exam starts with a video question", async () => {
+    render(<QuestionEditor exam={exam({ kind: "VIDEO" })} onSaved={vi.fn()} onClose={vi.fn()} />);
+    expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("VIDEO");
+    expect(screen.getByText(/record a video on the website, or upload one/)).toBeInTheDocument();
+    type("Question", "Perform the Alarippu.");
+    await press("Save question");
+    expect(saved()).toMatchObject({ type: "VIDEO", options: [] });
+  });
+
+  it("after students start, the order can still be corrected, and the items keep their ids", async () => {
+    const order = question(13, {
+      type: "ORDER",
+      options: [{ id: 52, text: "Alarippu" }, { id: 17, text: "Varnam" }, { id: 33, text: "Jatiswaram" }],
+    });
+    render(<QuestionEditor exam={exam({ started_count: 1 })} question={order} onSaved={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByLabelText("Item 1")).toBeDisabled();
+    await press("Move item 3 up");
+    await press("Save question");
+    expect(vi.mocked(api.updateQuestion).mock.calls[0][2].options).toEqual([
+      { id: 52, text: "Alarippu" }, { id: 33, text: "Jatiswaram" }, { id: 17, text: "Varnam" },
+    ]);
   });
 
   it("a picture that fails does not add the question twice", async () => {
@@ -375,8 +470,8 @@ describe("a student's result", () => {
     id: 1, status: "MARKED" as const, exam: exam({ phase: "ENDED" }), submitted_at: "2026-12-05T12:30:00Z", auto_submitted: false,
     result: { attempt_id: 1, score: 2, max_score: 4, percentage: 50, passed: true, absent: false, remarks: "Well done" },
     questions: [
-      { ...question(11), answer: { selected: [2], text: "", files: [], marks: 0, feedback: "" } },
-      { ...question(12, { options: [{ id: 1, text: "First" }, { id: 2, text: "Second" }] }), answer: { selected: [2], text: "", files: [], marks: 2, feedback: "Nice" } },
+      { ...question(11), answer: { selected: [2], text: "", response: [], files: [], marks: 0, feedback: "" } },
+      { ...question(12, { options: [{ id: 1, text: "First" }, { id: 2, text: "Second" }] }), answer: { selected: [2], text: "", response: [], files: [], marks: 2, feedback: "Nice" } },
     ],
   };
 

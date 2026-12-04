@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
-import { isChoice, questionTypesFor } from "@/lib/exams";
+import { countBlanks, defaultQuestionType, isAuto, isChoice, parseNumber, questionTypesFor, splitAnswers } from "@/lib/exams";
 import {
   addQuestions,
   removeQuestionImage,
@@ -13,6 +13,7 @@ import {
   type QuestionType,
   type TeacherExamDetail,
 } from "@/lib/examsApi";
+import { BlanksEditor, MAX_PARTS, NumberEditor, OrderEditor, PairsEditor, type ItemRow, type PairRow } from "./QuestionParts";
 import { cardCls, ErrorLine, errorMessage, iconBtn, inputCls, labelCls, NoticeLine, primaryBtn, secondaryBtn } from "./ui";
 
 interface OptionRow {
@@ -22,21 +23,109 @@ interface OptionRow {
   correct: boolean;
 }
 
+/** Everything the teacher has typed, for every type (so changing the type loses nothing). */
+interface Parts {
+  options: OptionRow[];
+  blanks: string[];
+  pairs: PairRow[];
+  items: ItemRow[];
+  number: { value: string; tolerance: string };
+}
+
 const blank = (key: number): OptionRow => ({ key, text: "", correct: false });
 const LETTERS = "ABCDEFGHIJ";
 
-function problemWith(type: QuestionType, text: string, marks: string, options: OptionRow[]): string {
+const same = (words: string) => words.trim().replace(/\s+/g, " ").toLowerCase();
+const hasRepeats = (words: string[]) => new Set(words.map(same)).size < words.length;
+
+function startingParts(question?: ExamQuestion): Parts {
+  const mine = (type: QuestionType | QuestionType[]) =>
+    Boolean(question && (Array.isArray(type) ? type.includes(question.type) : question.type === type));
+  const options = question?.options ?? [];
+  return {
+    options:
+      mine(["SINGLE", "MULTIPLE"]) && options.length
+        ? options.map((o, i) => ({ key: i, id: o.id, text: o.text ?? "", correct: Boolean(o.correct) }))
+        : [0, 1, 2, 3].map(blank),
+    blanks: mine("BLANK") ? options.map((o) => (o.answers ?? []).join(" / ")) : [],
+    pairs: mine("MATCH")
+      ? options.map((o, i) => ({ key: i, id: o.id, text: o.text ?? "", match: o.match ?? "" }))
+      : [0, 1, 2].map((key) => ({ key, text: "", match: "" })),
+    items: mine("ORDER")
+      ? options.map((o, i) => ({ key: i, id: o.id, text: o.text ?? "" }))
+      : [0, 1, 2].map((key) => ({ key, text: "" })),
+    number: mine("NUMBER")
+      ? { value: options[0]?.value ?? "", tolerance: options[0]?.tolerance ?? "0" }
+      : { value: "", tolerance: "0" },
+  };
+}
+
+function problemWith(type: QuestionType, text: string, marks: string, parts: Parts): string {
   if (!text.trim()) return "Please type the question.";
   if (!(Number(marks) > 0)) return "Marks must be more than 0.";
-  if (!isChoice(type)) return "";
-  const filled = options.filter((o) => o.text.trim());
-  if (filled.length < 2) return "Give at least two options.";
-  if (options.some((o) => o.correct && !o.text.trim())) return "The right answer is empty. Type its words.";
-  const right = filled.filter((o) => o.correct).length;
-  if (right === 0) return "Tick the right answer.";
-  if (type === "SINGLE" && right > 1) return "Tick only one right answer, or choose \"one or more answers\".";
+  if (isChoice(type)) {
+    const options = parts.options;
+    const filled = options.filter((o) => o.text.trim());
+    if (filled.length < 2) return "Give at least two options.";
+    if (options.some((o) => o.correct && !o.text.trim())) return "The right answer is empty. Type its words.";
+    const right = filled.filter((o) => o.correct).length;
+    if (right === 0) return "Tick the right answer.";
+    if (type === "SINGLE" && right > 1) return "Tick only one right answer, or choose \"one or more answers\".";
+  }
+  if (type === "BLANK") {
+    const count = countBlanks(text);
+    if (count === 0) return "Type ___ (three underscores) in the question where each blank is.";
+    if (count > MAX_PARTS) return `A question can have up to ${MAX_PARTS} blanks.`;
+    const empty = Array.from({ length: count }, (_, i) => splitAnswers(parts.blanks[i] ?? "")).findIndex((a) => a.length === 0);
+    if (empty >= 0) return `Blank ${empty + 1}: type its right answer.`;
+  }
+  if (type === "MATCH") {
+    const used = parts.pairs.filter((p) => p.text.trim() || p.match.trim());
+    if (used.some((p) => !p.text.trim() || !p.match.trim())) return "Fill in both sides of each pair.";
+    if (used.length < 2) return "Give at least two pairs.";
+    if (hasRepeats(used.map((p) => p.text))) return "Each item on the left must be different.";
+    if (hasRepeats(used.map((p) => p.match))) return "Each answer on the right must be different.";
+  }
+  if (type === "ORDER") {
+    const used = parts.items.filter((i) => i.text.trim());
+    if (used.length < 2) return "Give at least two items to put in order.";
+    if (hasRepeats(used.map((i) => i.text))) return "Each item must be different.";
+  }
+  if (type === "NUMBER") {
+    if (parseNumber(parts.number.value) === null) return "Type the right number, like 12 or 3.5.";
+    const allowed = parseNumber(parts.number.tolerance || "0");
+    if (allowed === null || allowed < 0) return "The allowed difference must be 0 or more.";
+  }
   return "";
 }
+
+/** What is sent for the type's own part of the question. */
+function optionsFor(type: QuestionType, text: string, parts: Parts): QuestionInput["options"] {
+  if (isChoice(type)) {
+    return parts.options
+      .filter((o) => o.text.trim())
+      .map(({ id, text: words, correct }) => ({ ...(id ? { id } : {}), text: words.trim(), correct }));
+  }
+  if (type === "BLANK") {
+    return Array.from({ length: countBlanks(text) }, (_, i) => ({ answers: splitAnswers(parts.blanks[i] ?? "") }));
+  }
+  if (type === "MATCH") {
+    return parts.pairs
+      .filter((p) => p.text.trim() || p.match.trim())
+      .map(({ id, text: left, match }) => ({ ...(id ? { id } : {}), text: left.trim(), match: match.trim() }));
+  }
+  if (type === "ORDER") {
+    return parts.items.filter((i) => i.text.trim()).map(({ id, text: words }) => ({ ...(id ? { id } : {}), text: words.trim() }));
+  }
+  if (type === "NUMBER") return [{ value: parts.number.value.trim(), tolerance: parts.number.tolerance.trim() || "0" }];
+  return [];
+}
+
+const TYPE_NOTES: Partial<Record<QuestionType, string>> = {
+  AUDIO: "Students record their answer on the website, or upload an audio file (up to 100 MB).",
+  VIDEO: "Students record a video on the website, or upload one (up to 1 GB).",
+  FILE: "Students upload photos of their work, or a PDF.",
+};
 
 /** Add one question, or change one. */
 export default function QuestionEditor({
@@ -55,22 +144,18 @@ export default function QuestionEditor({
 }) {
   const locked = exam.started_count > 0;
   const types = questionTypesFor(exam.kind);
-  const [type, setType] = useState<QuestionType>(
-    question?.type ?? (exam.kind === "WRITTEN" ? "LONG" : "SINGLE"),
-  );
+  const [type, setType] = useState<QuestionType>(question?.type ?? defaultQuestionType(exam.kind));
   const [text, setText] = useState(question?.text ?? "");
   const [marks, setMarks] = useState(String(question?.marks ?? defaultMarks));
   const [explanation, setExplanation] = useState(question?.explanation ?? "");
-  const [options, setOptions] = useState<OptionRow[]>(() =>
-    question?.options.length
-      ? question.options.map((o, i) => ({ key: i, id: o.id, text: o.text, correct: Boolean(o.correct) }))
-      : [0, 1, 2, 3].map(blank),
-  );
+  const [parts, setParts] = useState<Parts>(() => startingParts(question));
   const [image, setImage] = useState<File | null>(null);
   const [dropImage, setDropImage] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  const options = parts.options;
+  const setOptions = (change: (rows: OptionRow[]) => OptionRow[]) => setParts((p) => ({ ...p, options: change(p.options) }));
   const setOption = (key: number, change: Partial<OptionRow>) =>
     setOptions((rows) => rows.map((o) => (o.key === key ? { ...o, ...change } : o)));
   const tick = (key: number) =>
@@ -91,7 +176,7 @@ export default function QuestionEditor({
   };
 
   const save = async (again: boolean) => {
-    const problem = problemWith(type, text, marks, options);
+    const problem = problemWith(type, text, marks, parts);
     setError(problem);
     if (problem || saving) return;
     const data: QuestionInput = {
@@ -99,9 +184,7 @@ export default function QuestionEditor({
       text: text.trim(),
       marks: Number(marks),
       explanation: explanation.trim(),
-      options: isChoice(type)
-        ? options.filter((o) => o.text.trim()).map(({ id, text: words, correct }) => ({ ...(id ? { id } : {}), text: words.trim(), correct }))
-        : [],
+      options: optionsFor(type, text, parts),
     };
     setSaving(true);
     try {
@@ -127,6 +210,12 @@ export default function QuestionEditor({
     e.preventDefault();
     void save(false);
   };
+
+  const explanationLabel = isChoice(type)
+    ? "Why it is right (optional, shown with the result)"
+    : isAuto(type)
+      ? "Explanation (optional, shown with the result)"
+      : "Model answer (optional, shown with the result)";
 
   return (
     <form onSubmit={submit} noValidate className={`${cardCls} p-5 space-y-5`}>
@@ -157,7 +246,16 @@ export default function QuestionEditor({
 
       <div>
         <label htmlFor="q-text" className={labelCls}>Question</label>
-        <textarea id="q-text" rows={3} value={text} disabled={locked} onChange={(e) => setText(e.target.value)} className={inputCls} />
+        <textarea
+          id="q-text"
+          rows={3}
+          value={text}
+          disabled={locked}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={type === "BLANK" ? "The Natya Shastra was written by ___." : undefined}
+          className={inputCls}
+        />
+        {TYPE_NOTES[type] && <p className="text-xs text-zinc-500 mt-2">{TYPE_NOTES[type]}</p>}
       </div>
 
       {isChoice(type) && (
@@ -168,7 +266,7 @@ export default function QuestionEditor({
               <button
                 type="button"
                 className="text-xs font-semibold text-[#facc15] hover:underline"
-                onClick={() => setOptions(["True", "False"].map((words, i) => ({ key: Date.now() + i, text: words, correct: false })))}
+                onClick={() => setOptions(() => ["True", "False"].map((words, i) => ({ key: Date.now() + i, text: words, correct: false })))}
               >
                 True / False
               </button>
@@ -214,10 +312,27 @@ export default function QuestionEditor({
         </div>
       )}
 
+      {type === "BLANK" && (
+        <BlanksEditor
+          text={text}
+          answers={parts.blanks}
+          locked={locked}
+          onChange={(blanks) => setParts((p) => ({ ...p, blanks }))}
+          onAddBlank={() => setText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}___`)}
+        />
+      )}
+      {type === "MATCH" && <PairsEditor pairs={parts.pairs} locked={locked} onChange={(pairs) => setParts((p) => ({ ...p, pairs }))} />}
+      {type === "ORDER" && <OrderEditor items={parts.items} locked={locked} onChange={(items) => setParts((p) => ({ ...p, items }))} />}
+      {type === "NUMBER" && (
+        <NumberEditor
+          value={parts.number.value}
+          tolerance={parts.number.tolerance}
+          onChange={(change) => setParts((p) => ({ ...p, number: { ...p.number, ...change } }))}
+        />
+      )}
+
       <div>
-        <label htmlFor="q-explain" className={labelCls}>
-          {isChoice(type) ? "Why it is right (optional, shown with the result)" : "Model answer (optional, shown with the result)"}
-        </label>
+        <label htmlFor="q-explain" className={labelCls}>{explanationLabel}</label>
         <textarea id="q-explain" rows={2} value={explanation} onChange={(e) => setExplanation(e.target.value)} className={inputCls} />
       </div>
 

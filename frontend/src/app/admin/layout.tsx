@@ -364,9 +364,11 @@ export default function AdminLayout({
                   <div className="px-4 py-2 border-b border-white/10 mb-2">
                     <p className="text-sm font-semibold text-white truncate">{user?.email || user?.phone_number || ''}</p>
                   </div>
-                  <Link href="/dashboard" className="block px-4 py-2 text-sm text-zinc-300 hover:bg-white/5 hover:text-white transition-colors">
-                    Student Dashboard
-                  </Link>
+                  {!isTeacher && (
+                    <Link href="/dashboard" className="block px-4 py-2 text-sm text-zinc-300 hover:bg-white/5 hover:text-white transition-colors">
+                      Student Dashboard
+                    </Link>
+                  )}
                   <button 
                     onClick={handleLogout}
                     className="w-full text-left px-4 py-2 text-sm text-red-400 hover:bg-red-400/10 transition-colors"

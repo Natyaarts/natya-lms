@@ -424,7 +424,7 @@ class ExamPracticalMarksView(TeacherView):
     def post(self, request, pk):
         exam = self.exam(pk)
         if not exam.is_practical:
-            raise ValidationError({"detail": "Marks are entered like this only for a practical."})
+            raise ValidationError({"detail": "Marks are entered like this only for a practical or viva."})
         if exam.status != Exam.Status.PUBLISHED:
             raise ValidationError({"detail": "Publish the exam before entering marks."})
         serializer = PracticalRowSerializer(data=request.data.get('rows'), many=True)

@@ -23,13 +23,16 @@ import {
   ClipboardList
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { ExamsToDoBadge } from "./useExamsToDo";
 
 interface MobileNavDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Exams open for the student and not taken yet. */
+  examsToDo?: number;
 }
 
-export default function MobileNavDrawer({ isOpen, onClose }: MobileNavDrawerProps) {
+export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: MobileNavDrawerProps) {
   const pathname = usePathname();
   const { user, isAuthenticated, isAdmin, isTeacher, logout } = useAuth();
 
@@ -176,6 +179,7 @@ export default function MobileNavDrawer({ isOpen, onClose }: MobileNavDrawerProp
                 >
                   <ClipboardList className="w-4 h-4" />
                   <span>Exams</span>
+                  <ExamsToDoBadge count={examsToDo} />
                 </Link>
               )}
 

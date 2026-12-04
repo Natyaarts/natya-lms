@@ -697,6 +697,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'courses.tasks.zoom_attendance_catch_up_task',
         'schedule': crontab(minute='*/30'),
     },
+    # Exams: "open now" and "closing soon" notifications for students.
+    'exam-reminders': {
+        'task': 'exams.tasks.send_exam_reminders',
+        'schedule': crontab(minute='*/5'),
+    },
 }
 if not (IS_STAGING and not (os.environ.get('ENABLE_STAGING_BILLING_AUTOMATION', 'False').lower() in ('true', '1', 'yes'))):
     CELERY_BEAT_SCHEDULE['billing-daily-automation'] = {

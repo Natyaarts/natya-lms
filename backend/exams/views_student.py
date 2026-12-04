@@ -1,6 +1,8 @@
 """Student side: see exams, write them, see results."""
+from django.conf import settings
+from django.core import signing
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -12,15 +14,23 @@ from rest_framework.views import APIView
 from courses.models import LiveBatch
 from courses.services.course_pause import PAUSED_CODE, PAUSED_MESSAGE, paused_course_ids
 
-from . import payloads
+from . import payloads, storage
 from .access import exams_of_student, is_exam_student
-from .marking import counting_attempt, finish_overdue, hand_in, is_overdue, result_visible
-from .models import Exam, ExamAnswer, ExamAnswerFile, ExamAttempt, ExamQuestion
-from .validators import ANSWER_TYPES, MAX_ANSWER_BYTES, MAX_FILES_PER_ANSWER, check_file
+from .marking import counting_attempt, finish_overdue, hand_in, is_overdue, parse_number, result_visible
+from .models import Exam, ExamAnswer, ExamAnswerFile, ExamAttempt, ExamQuestion, answer_file_path
+from .validators import (
+    MAX_FORM_BYTES, check_file, check_name_and_size, content_type, extension, looks_like_media, rules_for, size_text,
+)
 
 WITH_QUESTIONS = Prefetch('questions', queryset=ExamQuestion.objects.order_by('order', 'id'))
 MAX_TEXT = 20000
+MAX_BLANK = 200
+MAX_NUMBER = 40
 TIME_OVER = "Time is over. Your saved answers were submitted."
+UPLOAD_SALT = "exams.answer-upload"
+# The link to send the file lasts PUT_LINK_SECONDS; a big file may take a while after that to arrive.
+UPLOAD_CHECK_SECONDS = storage.PUT_LINK_SECONDS + 3 * 60 * 60
+UPLOAD_AGAIN = "This upload could not be checked. Please upload the file again."
 
 
 def _student_exam(exam, attempts, classes, now):
@@ -122,6 +132,23 @@ class MyExamsView(StudentView):
         ])
 
 
+class MyExamsTodoView(StudentView):
+    """How many exams wait for the student right now: open, and not taken yet (or being written)."""
+
+    def get(self, request):
+        now = timezone.now()
+        open_now = (
+            exams_of_student(request.user).exclude(kind__in=Exam.LIVE_KINDS)
+            .filter(starts_at__lte=now).filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now))
+        )
+        mine = ExamAttempt.objects.filter(student=request.user, exam__in=open_now)
+        finish_overdue(mine)
+        tried = set(mine.values_list('exam_id', flat=True))
+        writing = set(mine.filter(status=ExamAttempt.Status.IN_PROGRESS).values_list('exam_id', flat=True))
+        waiting = set(open_now.values_list('pk', flat=True)) - tried
+        return Response({"count": len(waiting | writing)})
+
+
 class MyExamView(StudentView):
     def get(self, request, pk):
         exam = self.my_exam(pk)
@@ -214,45 +241,163 @@ class AnswerView(StudentView):
     def put(self, request, pk, question_id):
         attempt = self.open_paper(pk)
         question = get_object_or_404(ExamQuestion, pk=question_id, exam=attempt.exam)
-        selected, text = [], ""
-        if question.is_choice:
-            selected = request.data.get('selected')
-            allowed = {o["id"] for o in question.options}
-            if not isinstance(selected, list) or not all(type(i) is int and i in allowed for i in selected):
-                raise ValidationError({"detail": "Please choose from the given options."})
-            selected = sorted(set(selected))
-            if question.type == ExamQuestion.Type.SINGLE and len(selected) > 1:
-                raise ValidationError({"detail": "Choose only one option."})
-        elif question.type == ExamQuestion.Type.FILE:
-            raise ValidationError({"detail": "Upload a photo or PDF for this question."})
-        else:
-            text = request.data.get('text')
-            if not isinstance(text, str) or len(text) > MAX_TEXT:
-                raise ValidationError({"detail": f"An answer can have up to {MAX_TEXT} letters."})
+        selected, text, response = read_answer(question, request.data)
         with transaction.atomic():
             answer = self.locked_answer(attempt, question)
-            answer.selected, answer.text = selected, text
-            answer.save(update_fields=['selected', 'text', 'updated_at'])
+            answer.selected, answer.text, answer.response = selected, text, response
+            answer.save(update_fields=['selected', 'text', 'response', 'updated_at'])
         return Response(payloads.clock(attempt))
 
 
+def read_answer(question, data):
+    """(selected, text, response) to save for this question, from what the student sent."""
+    T = ExamQuestion.Type
+    selected, text, response = [], "", []
+    if question.is_choice:
+        selected = data.get('selected')
+        allowed = {o["id"] for o in question.options}
+        if not isinstance(selected, list) or not all(type(i) is int and i in allowed for i in selected):
+            raise ValidationError({"detail": "Please choose from the given options."})
+        selected = sorted(set(selected))
+        if question.type == T.SINGLE and len(selected) > 1:
+            raise ValidationError({"detail": "Choose only one option."})
+    elif question.type == T.ORDER:
+        # Every item, in the student's order (or nothing, to clear the answer).
+        selected = data.get('selected')
+        items = sorted(o["id"] for o in question.options)
+        if not isinstance(selected, list) or not all(type(i) is int for i in selected) or (
+            selected and sorted(selected) != items
+        ):
+            raise ValidationError({"detail": "Please put all the items in order."})
+    elif question.type == T.BLANK:
+        response = data.get('response')
+        if not isinstance(response, list) or len(response) not in (0, len(question.options)) or not all(
+            isinstance(r, str) and len(r) <= MAX_BLANK for r in response
+        ):
+            raise ValidationError({"detail": f"Please fill in the blanks (up to {MAX_BLANK} letters each)."})
+        if not any(r.strip() for r in response):
+            response = []
+    elif question.type == T.MATCH:
+        response = data.get('response')
+        allowed = {o["match_id"] for o in question.options}
+        if not isinstance(response, list) or len(response) not in (0, len(question.options)) or not all(
+            r is None or (type(r) is int and r in allowed) for r in response
+        ):
+            raise ValidationError({"detail": "Please choose from the given answers."})
+        if all(r is None for r in response):
+            response = []
+    elif question.type == T.NUMBER:
+        text = data.get('text')
+        if not isinstance(text, str) or len(text) > MAX_NUMBER or (text.strip() and parse_number(text) is None):
+            raise ValidationError({"detail": "Type a number, like 12 or 3.5."})
+    elif question.type == T.FILE:
+        raise ValidationError({"detail": "Upload a photo or PDF for this question."})
+    elif question.type in ExamQuestion.MEDIA_TYPES:
+        raise ValidationError({"detail": "Record or upload your answer for this question."})
+    else:
+        text = data.get('text')
+        if not isinstance(text, str) or len(text) > MAX_TEXT:
+            raise ValidationError({"detail": f"An answer can have up to {MAX_TEXT} letters."})
+    return selected, text, response
+
+
+def files_limit(rules):
+    what = "recordings" if rules.media else "files"
+    return ValidationError({"detail": f"You can add up to {rules.max_files} {what}."})
+
+
 class AnswerFilesView(AnswerView):
+    """Photos and PDFs, and recordings up to MAX_FORM_BYTES. Bigger recordings: AnswerUploadLinkView."""
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, pk, question_id):
         attempt = self.open_paper(pk)
         question = get_object_or_404(
-            ExamQuestion, pk=question_id, exam=attempt.exam,
-            type__in=[ExamQuestion.Type.FILE, ExamQuestion.Type.LONG],
+            ExamQuestion, pk=question_id, exam=attempt.exam, type__in=ExamQuestion.FILE_TYPES,
         )
+        rules = rules_for(question.type)
         file = request.FILES.get('file')
-        check_file(file, ANSWER_TYPES, MAX_ANSWER_BYTES)
+        check_file(file, rules.types, min(rules.max_bytes, MAX_FORM_BYTES))
         with transaction.atomic():
             answer = self.locked_answer(attempt, question)
-            if answer.files.count() >= MAX_FILES_PER_ANSWER:
-                raise ValidationError({"detail": f"You can add up to {MAX_FILES_PER_ANSWER} files."})
+            if answer.files.count() >= rules.max_files:
+                raise files_limit(rules)
             ExamAnswerFile.objects.create(answer=answer, file=file, name=file.name[:255], size=file.size)
         return Response({"files": payloads._files(answer, request)}, status=status.HTTP_201_CREATED)
+
+
+class AnswerUploadLinkView(AnswerView):
+    """
+    A big recording: a link to send it straight to file storage, then upload-done.
+    Only where files are kept in S3; elsewhere recordings are limited to MAX_FORM_BYTES.
+    """
+
+    def post(self, request, pk, question_id):
+        attempt = self.open_paper(pk)
+        question = get_object_or_404(
+            ExamQuestion, pk=question_id, exam=attempt.exam, type__in=ExamQuestion.MEDIA_TYPES,
+        )
+        rules = rules_for(question.type)
+        name = str(request.data.get('name') or '').strip()[:255]
+        size = request.data.get('size')
+        check_name_and_size(name, size, rules.types, rules.max_bytes)
+        if not settings.AWS_S3_ENABLED:
+            raise ValidationError({"detail": f"Files over {size_text(MAX_FORM_BYTES)} cannot be uploaded here."})
+        if ExamAnswerFile.objects.filter(answer__attempt=attempt, answer__question=question).count() >= rules.max_files:
+            raise files_limit(rules)
+        key = answer_file_path(None, name)
+        kind = content_type(name, question.type)
+        token = signing.dumps({"a": attempt.id, "q": question.id, "k": key, "n": name, "s": size}, salt=UPLOAD_SALT)
+        return Response({"url": storage.put_link(key, kind), "content_type": kind, "token": token})
+
+
+class AnswerUploadDoneView(AnswerView):
+    """The website has sent a big recording to file storage: check it, and add it to the answer."""
+
+    def post(self, request, pk, question_id):
+        try:
+            sent = signing.loads(str(request.data.get('token') or ''), salt=UPLOAD_SALT, max_age=UPLOAD_CHECK_SECONDS)
+        except signing.BadSignature:
+            raise ValidationError({"detail": UPLOAD_AGAIN})
+        if sent.get("a") != pk or sent.get("q") != question_id:
+            raise ValidationError({"detail": UPLOAD_AGAIN})
+        key = sent["k"]
+        try:
+            attempt = self.open_paper(pk)
+        except ValidationError:
+            # Submitted (or time over) while the file was on its way: it is not kept.
+            self.drop(key)
+            raise
+        question = get_object_or_404(
+            ExamQuestion, pk=question_id, exam=attempt.exam, type__in=ExamQuestion.MEDIA_TYPES,
+        )
+        rules = rules_for(question.type)
+        already = ExamAnswerFile.objects.filter(answer__attempt=attempt, answer__question=question, file=key).first()
+        if already:
+            # Asked twice (the reply was lost): it is there.
+            return Response({"files": payloads._files(already.answer, request)}, status=status.HTTP_201_CREATED)
+        size, start = storage.arrived(key)
+        if size is None:
+            raise ValidationError({"detail": "The file did not arrive. Please upload it again."})
+        if size != sent["s"] or size > rules.max_bytes or not looks_like_media(start, extension(key)):
+            self.drop(key)
+            raise ValidationError({"detail": "This file could not be read. Please choose another one."})
+        try:
+            with transaction.atomic():
+                answer = self.locked_answer(attempt, question)
+                if answer.files.count() >= rules.max_files:
+                    raise files_limit(rules)
+                ExamAnswerFile.objects.create(answer=answer, file=key, name=sent["n"], size=size)
+        except ValidationError:
+            self.drop(key)
+            raise
+        return Response({"files": payloads._files(answer, request)}, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def drop(key):
+        """Takes the file out of storage, unless an answer already has it."""
+        if not ExamAnswerFile.objects.filter(file=key).exists():
+            storage.remove(key)
 
 
 class AnswerFileView(AnswerView):

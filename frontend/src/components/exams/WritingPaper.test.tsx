@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/examsApi";
-import type { MyPaper, PaperClock, PaperQuestion } from "@/lib/examsApi";
+import type { AnswerFile, MyPaper, PaperClock, PaperQuestion } from "@/lib/examsApi";
 import WritingPaper from "./WritingPaper";
 
 vi.mock("@/lib/examsApi", async (original) => ({
@@ -11,6 +11,7 @@ vi.mock("@/lib/examsApi", async (original) => ({
   getAttempt: vi.fn(),
   getAttemptClock: vi.fn(),
   uploadAnswerFile: vi.fn(),
+  uploadBigFile: vi.fn(),
   deleteAnswerFile: vi.fn(),
 }));
 
@@ -33,7 +34,7 @@ const question = (id: number, extra: Partial<PaperQuestion> = {}): PaperQuestion
     { id: 1, text: "First" },
     { id: 2, text: "Second" },
   ],
-  answer: { selected: [], text: "", files: [] },
+  answer: { selected: [], text: "", response: [], files: [] },
   ...extra,
 });
 
@@ -73,6 +74,94 @@ afterEach(() => {
 
 const choose = (text: string) => fireEvent.click(screen.getByText(text));
 const submitButtons = () => screen.getAllByRole("button", { name: "Submit" });
+
+describe("questions the computer marks", () => {
+  const only = (q: PaperQuestion) => paper({ questions: [q] });
+
+  it("fill in the blanks: a box for each blank", async () => {
+    const q = question(11, { type: "BLANK", text: "Written by ___ in ___.", options: [{ id: 1 }, { id: 2 }] });
+    render(<WritingPaper paper={only(q)} onFinished={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Blank 2"), { target: { value: "Sanskrit" } });
+    await tick(1500);
+    expect(api.saveAnswer).toHaveBeenLastCalledWith(5, 11, { response: ["", "Sanskrit"] });
+    expect(screen.getAllByLabelText("Question 1, answered").length).toBeGreaterThan(0);
+  });
+
+  it("match the pairs: an answer chosen for each item", async () => {
+    const q = question(11, {
+      type: "MATCH",
+      options: [{ id: 1, text: "Kathakali" }, { id: 2, text: "Odissi" }],
+      choices: [{ id: 41, text: "Odisha" }, { id: 17, text: "Kerala" }],
+    });
+    render(<WritingPaper paper={only(q)} onFinished={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Answer for Kathakali"), { target: { value: "17" } });
+    await tick(0);
+    expect(api.saveAnswer).toHaveBeenLastCalledWith(5, 11, { response: [17, null] });
+  });
+
+  it("put in order: nothing is answered until an item is moved", async () => {
+    const q = question(11, { type: "ORDER", options: [{ id: 52, text: "Varnam" }, { id: 17, text: "Alarippu" }] });
+    render(<WritingPaper paper={only(q)} onFinished={vi.fn()} />);
+    expect(screen.getByText(/Not answered yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Move Alarippu up"));
+    await tick(0);
+    expect(api.saveAnswer).toHaveBeenLastCalledWith(5, 11, { selected: [17, 52] });
+    expect(screen.queryByText(/Not answered yet/)).toBeNull();
+  });
+
+  it("number answer", async () => {
+    render(<WritingPaper paper={only(question(11, { type: "NUMBER", options: [] }))} onFinished={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Your answer"), { target: { value: "8" } });
+    await tick(1500);
+    expect(api.saveAnswer).toHaveBeenLastCalledWith(5, 11, { text: "8" });
+  });
+});
+
+describe("recordings", () => {
+  const video = question(11, { type: "VIDEO", options: [] });
+  const file = (name: string, size: number, type = "video/mp4") => {
+    const f = new File(["x"], name, { type });
+    Object.defineProperty(f, "size", { value: size });
+    return f;
+  };
+  const choose = (f: File) => fireEvent.change(screen.getByLabelText("Choose a video"), { target: { files: [f] } });
+  const sent = { files: [{ id: 3, name: "dance.mp4", size: 1, url: "/dance.mp4" }] };
+
+  it("a small video is sent to the server, a big one straight to storage", async () => {
+    vi.mocked(api.uploadAnswerFile).mockResolvedValue(sent);
+    vi.mocked(api.uploadBigFile).mockImplementation(async (_id, _q, _file, onProgress) => {
+      onProgress(0.5);
+      return sent;
+    });
+    render(<WritingPaper paper={paper({ questions: [video] })} onFinished={vi.fn()} />);
+    choose(file("small.mp4", 5 * 1024 * 1024));
+    await tick(0);
+    expect(api.uploadAnswerFile).toHaveBeenCalledTimes(1);
+    choose(file("big.mp4", 300 * 1024 * 1024));
+    await tick(0);
+    expect(api.uploadBigFile).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("dance.mp4")).toBeInTheDocument();
+  });
+
+  it("refuses what is not a video, or too big", async () => {
+    render(<WritingPaper paper={paper({ questions: [video] })} onFinished={vi.fn()} />);
+    choose(file("notes.pdf", 1000, "application/pdf"));
+    await tick(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("Please choose a video");
+    choose(file("long.mp4", 2048 * 1024 * 1024));
+    await tick(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("The limit is 1 GB.");
+    expect(api.uploadAnswerFile).not.toHaveBeenCalled();
+  });
+
+  it("a recording without an ending in its name gets one from its type", async () => {
+    vi.mocked(api.uploadAnswerFile).mockResolvedValue(sent);
+    render(<WritingPaper paper={paper({ questions: [video] })} onFinished={vi.fn()} />);
+    choose(file("VID_2026", 1000, "video/quicktime"));
+    await tick(0);
+    expect(vi.mocked(api.uploadAnswerFile).mock.calls[0][2].name).toBe("VID_2026.mov");
+  });
+});
 
 describe("pictures", () => {
   it("a link that no longer works is replaced by a new one", async () => {
@@ -153,7 +242,7 @@ describe("answers are saved as the student goes", () => {
   });
 
   it("clears an answer", async () => {
-    render(<WritingPaper paper={paper({ questions: [question(11, { answer: { selected: [1], text: "", files: [] } })] })} onFinished={vi.fn()} />);
+    render(<WritingPaper paper={paper({ questions: [question(11, { answer: { selected: [1], text: "", response: [], files: [] } })] })} onFinished={vi.fn()} />);
     fireEvent.click(screen.getByText("Clear my answer"));
     await tick(0);
     expect(api.saveAnswer).toHaveBeenLastCalledWith(5, 11, { selected: [] });
@@ -241,6 +330,13 @@ describe("the clock", () => {
     expect(api.submitAttempt).not.toHaveBeenCalled();
   });
 
+  it("days away: says how many days are left instead of a long clock", async () => {
+    render(<WritingPaper paper={paper({ deadline: at(3 * 86_400 - 120) })} onFinished={vi.fn()} />);
+    await tick(0);
+    expect(screen.getByRole("timer")).toHaveTextContent("2 days left");
+    expect(screen.getByRole("timer")).not.toHaveTextContent(":");
+  });
+
   it("shows no clock when there is no time limit", async () => {
     render(<WritingPaper paper={paper({ deadline: null })} onFinished={vi.fn()} />);
     await tick(5000);
@@ -267,6 +363,23 @@ describe("files", () => {
     expect(screen.getByText("b.pdf")).toBeInTheDocument();
     // A file alone counts as an answer.
     expect(screen.getAllByLabelText("Question 2, answered").length).toBeGreaterThan(0);
+  });
+
+  it("while a file is uploading, the Submit box says so and waits", async () => {
+    let finish: (reply: { files: AnswerFile[] }) => void = () => undefined;
+    vi.mocked(api.uploadAnswerFile).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<WritingPaper paper={paper()} onFinished={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await pick(new File(["x"], "a.png"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Submit" })[0]);
+    const box = screen.getByRole("dialog");
+    expect(box).toHaveTextContent("A file is still uploading.");
+    expect(within(box).getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(within(box).getByRole("button", { name: "Not now" })).toBeEnabled();
+    await act(async () => { finish({ files: [{ id: 1, name: "a.png", size: 10, url: "http://x/a.png" }] }); });
+    await tick(0);
+    expect(within(box).getByRole("button", { name: "Submit" })).toBeEnabled();
+    expect(box).not.toHaveTextContent("still uploading");
   });
 
   it("refuses other kinds of files before sending them", async () => {

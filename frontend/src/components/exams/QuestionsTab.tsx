@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { ArrowDown, ArrowUp, ListPlus, Pencil, Plus, Trash2 } from "lucide-react";
-import { fmtMarks, isChoice, plural, questionTypeLabel } from "@/lib/exams";
+import { fmtMarks, isAuto, isSubmission, plural, questionTypeLabel } from "@/lib/exams";
 import { deleteQuestion, orderQuestions, type ExamQuestion, type TeacherExamDetail } from "@/lib/examsApi";
-import OptionList from "./OptionList";
+import { AnswerKey, QuestionText } from "./AnswerView";
 import PasteQuestions from "./PasteQuestions";
 import QuestionEditor from "./QuestionEditor";
 import {
@@ -14,7 +14,6 @@ import {
   errorMessage,
   iconBtn,
   NoticeLine,
-  PlainText,
   primaryBtn,
   QuestionImage,
   secondaryBtn,
@@ -81,9 +80,12 @@ export default function QuestionsTab({
         </p>
         {canEdit && !locked && (
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={secondaryBtn} onClick={() => setPasting(true)}>
-              <ListPlus className="w-4 h-4" /> Paste many
-            </button>
+            {/* Pasted questions are choices or typed answers; these exams have recordings and work instead. */}
+            {!isSubmission(exam.kind) && (
+              <button type="button" className={secondaryBtn} onClick={() => setPasting(true)}>
+                <ListPlus className="w-4 h-4" /> Paste many
+              </button>
+            )}
             <button type="button" className={primaryBtn} onClick={() => setEditing({ fresh: Date.now() })}>
               <Plus className="w-4 h-4" /> Add question
             </button>
@@ -109,15 +111,19 @@ export default function QuestionsTab({
             <div className="flex items-start gap-4">
               <span className="text-sm font-bold text-[#facc15] pt-0.5">{i + 1}.</span>
               <div className="flex-1 min-w-0">
-                <PlainText text={q.text} className="text-sm font-medium text-white" />
+                <QuestionText question={q} className="text-sm font-medium text-white" />
                 <p className="text-xs text-zinc-500 mt-1">
                   {questionTypeLabel(q.type)}, {fmtMarks(q.marks)} {q.marks === 1 ? "mark" : "marks"}
                 </p>
                 <QuestionImage url={q.image_url} />
-                {isChoice(q.type) && <OptionList options={q.options} className="mt-3" />}
+                {isAuto(q.type) && (
+                  <div className="mt-3">
+                    <AnswerKey question={q} />
+                  </div>
+                )}
                 {q.explanation && (
                   <p className="text-xs text-zinc-400 mt-3 whitespace-pre-wrap break-words">
-                    <span className="font-semibold text-zinc-300">{isChoice(q.type) ? "Why: " : "Model answer: "}</span>
+                    <span className="font-semibold text-zinc-300">{isAuto(q.type) ? "Why: " : "Model answer: "}</span>
                     {q.explanation}
                   </p>
                 )}

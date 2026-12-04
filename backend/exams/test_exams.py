@@ -2,6 +2,7 @@
 Synthetic accounts only."""
 import io
 import json
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
@@ -20,6 +21,7 @@ from exams.marking import GRACE
 from exams.models import Exam, ExamAnswer, ExamAnswerFile, ExamAttempt, ExamQuestion
 from exams.payloads import media_url
 from exams.tasks import notify_exam_students
+from exams.validators import ANSWER_RULES
 from notifications.models import Notification
 from users.models import User
 
@@ -564,9 +566,9 @@ class StudentExamTests(ExamTestCase):
         upload("fake.png", b"not a picture", code=400)
         upload("page.png", _png(), question=short, code=404)
         upload("page.png", _png(), code=404, student=self.s2)
-        with patch("exams.views_student.MAX_ANSWER_BYTES", 10):
+        with patch("exams.views_student.MAX_FORM_BYTES", 10):
             upload("big.png", _png(), code=400)
-        with patch("exams.views_student.MAX_FILES_PER_ANSWER", 1):
+        with patch("exams.views_student.rules_for", return_value=replace(ANSWER_RULES, max_files=1)):
             upload("more.png", _png(), code=400)
         url = f"{MINE}attempts/{paper['id']}/files/{files[0]['id']}/"
         self.assertEqual(self._as(self.s2).delete(url).status_code, 404)

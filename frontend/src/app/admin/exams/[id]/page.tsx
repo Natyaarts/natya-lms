@@ -23,7 +23,7 @@ import {
   Spinner,
   useLeaveWarning,
 } from "@/components/exams/ui";
-import { examFacts, fmtRange, fmtWhen, plural } from "@/lib/exams";
+import { examFacts, fmtRange, fmtWhen, isLive, plural } from "@/lib/exams";
 import { deleteExam, examAction, getExam, type ExamAction, type TeacherExamDetail } from "@/lib/examsApi";
 
 type Tab = "questions" | "students" | "settings";
@@ -76,7 +76,7 @@ export default function TeacherExamPage() {
     );
   }
 
-  const practical = exam.kind === "PRACTICAL";
+  const practical = isLive(exam.kind);
   const draft = exam.status === "DRAFT";
   const tabs: { value: Tab; label: string }[] = [
     ...(practical ? [] : [{ value: "questions" as const, label: `Questions (${exam.question_count})` }]),
@@ -225,7 +225,7 @@ export default function TeacherExamPage() {
 
 /** One line that says what to do next, or nothing. */
 function nextStep(exam: TeacherExamDetail): string {
-  const practical = exam.kind === "PRACTICAL";
+  const practical = isLive(exam.kind);
   if (exam.status === "DRAFT") {
     if (!practical && exam.question_count === 0) return "Students can't see this yet. Add questions, then press Publish.";
     if (!exam.starts_at || (!exam.ends_at && exam.kind !== "MOCK")) return "Set the date and time in Settings, then press Publish.";
@@ -258,8 +258,8 @@ const CONFIRM: Record<Ask, (exam: TeacherExamDetail) => Confirm> = {
         {exam.student_count === 0
           ? "There are no students in this class yet. Anyone added later will see it."
           : `${plural(exam.student_count, "student")} will see it on the website and get a notification.`}
-        {exam.starts_at && exam.kind !== "PRACTICAL" && ` They can start from ${fmtWhen(exam.starts_at)}.`}
-        {exam.starts_at && exam.kind === "PRACTICAL" && ` It is on ${fmtWhen(exam.starts_at)}.`}
+        {exam.starts_at && !isLive(exam.kind) && ` They can start from ${fmtWhen(exam.starts_at)}.`}
+        {exam.starts_at && isLive(exam.kind) && ` It is on ${fmtWhen(exam.starts_at)}.`}
       </>
     ),
   }),
@@ -287,13 +287,13 @@ const CONFIRM: Record<Ask, (exam: TeacherExamDetail) => Confirm> = {
     confirmLabel: "Give out results",
     children: (
       <>
-        {exam.kind === "PRACTICAL" && exam.student_count > exam.handed_in_count && (
+        {isLive(exam.kind) && exam.student_count > exam.handed_in_count && (
           <span className="block text-amber-400 mb-2">
             {plural(exam.student_count - exam.handed_in_count, "student has", "students have")} no marks yet.
           </span>
         )}
         Students will get a notification and see their marks
-        {exam.kind !== "PRACTICAL" && exam.show_answers ? " and the right answers." : "."}
+        {!isLive(exam.kind) && exam.show_answers ? " and the right answers." : "."}
       </>
     ),
   }),

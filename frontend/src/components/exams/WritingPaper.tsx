@@ -2,33 +2,67 @@
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Check, ChevronLeft, ChevronRight, Clock, Loader2, Upload, WifiOff } from "lucide-react";
-import { fmtLeft, fmtMarks, isChoice, plural } from "@/lib/exams";
+import { fmtLeft, fmtMarks, isChoice, isMedia, plural } from "@/lib/exams";
 import {
   deleteAnswerFile,
   getAttempt,
   getAttemptClock,
   submitAttempt,
   uploadAnswerFile,
+  uploadBigFile,
   ApiError,
+  FORM_UPLOAD_LIMIT,
+  type AnswerDraft,
   type AnswerFile,
   type GivenAnswer,
   type MyPaper,
   type PaperClock,
   type PaperQuestion,
+  type QuestionType,
 } from "@/lib/examsApi";
 import AnswerFiles from "./AnswerFiles";
+import { BlanksInput, MatchInput, NumberInput, OrderInput } from "./AnswerInputs";
+import { hasAnswer, QuestionText } from "./AnswerView";
+import Recorder from "./Recorder";
 import { readUnsaved, useAnswerSaver, type SaveState } from "./useAnswerSaver";
-import { cardCls, ConfirmModal, ErrorLine, errorMessage, inputCls, PlainText, primaryBtn, QuestionImage, secondaryBtn } from "./ui";
+import {
+  cardCls,
+  ConfirmModal,
+  ErrorLine,
+  errorMessage,
+  inputCls,
+  PlainText,
+  primaryBtn,
+  QuestionImage,
+  secondaryBtn,
+  useLeaveWarning,
+} from "./ui";
 
-const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const FILE_TYPES = /\.(jpe?g|png|webp|pdf)$/i;
+const MB = 1024 * 1024;
+
+/** What can be uploaded for each kind of question. The server checks the same. */
+const UPLOADS = {
+  files: { types: /\.(jpe?g|png|webp|pdf)$/i, max: 20 * MB, limit: "20 MB", wrong: "Please choose a photo (JPG, PNG, WEBP) or a PDF." },
+  audio: { types: /\.(mp3|m4a|aac|wav|ogg|oga|opus|webm)$/i, max: 100 * MB, limit: "100 MB", wrong: "Please choose an audio file (MP3, M4A, WAV, OGG or WEBM)." },
+  video: { types: /\.(mp4|mov|m4v|webm|3gp|mkv)$/i, max: 1024 * MB, limit: "1 GB", wrong: "Please choose a video (MP4, MOV or WEBM)." },
+};
+const uploadsFor = (type: QuestionType) => (type === "AUDIO" ? UPLOADS.audio : type === "VIDEO" ? UPLOADS.video : UPLOADS.files);
+
+// Some phones give a recording no ending in its name; the server goes by the ending.
+const ENDINGS: Record<string, string> = {
+  "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm", "video/3gpp": "3gp", "audio/mpeg": "mp3",
+  "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac", "audio/wav": "wav", "audio/ogg": "ogg", "audio/webm": "webm",
+};
+function withEnding(file: File) {
+  if (/\.[a-z0-9]{2,4}$/i.test(file.name)) return file;
+  const ending = ENDINGS[file.type.split(";")[0]];
+  return ending ? new File([file], `${file.name || "recording"}.${ending}`, { type: file.type }) : file;
+}
 // The teacher may give more time or end the exam while it is being written.
 const CLOCK_MS = 30_000;
 const RETRY_MS = 3000;
 
 type Answers = Record<number, GivenAnswer>;
-
-const isAnswered = (a: GivenAnswer) => a.selected.length > 0 || a.text.trim() !== "" || a.files.length > 0;
 
 /** What the server has, with answers this browser had not sent yet on top. */
 function startingAnswers(paper: MyPaper): Answers {
@@ -52,10 +86,13 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [refused, setRefused] = useState<Record<number, string>>({});
-  const [uploading, setUploading] = useState<{ questionId: number; done: number; total: number } | null>(null);
+  const [uploading, setUploading] = useState<{ questionId: number; done: number; total: number; share: number | null } | null>(
+    null,
+  );
   const [pictures, setPictures] = useState(() => picturesOf(paper));
   const alive = useRef(true);
   const finishing = useRef(false);
+  useLeaveWarning(Boolean(uploading));
 
   useEffect(() => {
     alive.current = true;
@@ -161,6 +198,10 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
 
   const submit = async () => {
     if (finishing.current) return;
+    if (uploading) {
+      setSubmitError("A file is still uploading. Please wait until it has finished.");
+      return;
+    }
     finishing.current = true;
     setSubmitting(true);
     setSubmitError("");
@@ -176,7 +217,7 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
     }
   };
 
-  const change = (q: PaperQuestion, part: { selected: number[] } | { text: string }, typing = false) => {
+  const change = (q: PaperQuestion, part: AnswerDraft, typing = false) => {
     setRefused((all) => ({ ...all, [q.id]: "" }));
     setAnswers((all) => ({ ...all, [q.id]: { ...all[q.id], ...part } }));
     queue(q.id, part, typing);
@@ -185,19 +226,31 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
   const setFiles = (questionId: number, files: AnswerFile[]) =>
     setAnswers((all) => ({ ...all, [questionId]: { ...all[questionId], files } }));
 
-  const upload = async (q: PaperQuestion, e: ChangeEvent<HTMLInputElement>) => {
+  const upload = (q: PaperQuestion, e: ChangeEvent<HTMLInputElement>) => {
     const files = [...(e.target.files ?? [])];
     e.target.value = "";
-    if (files.length === 0 || uploading) return;
+    void sendFiles(q, files);
+  };
+
+  const sendFiles = async (q: PaperQuestion, chosen: File[]) => {
+    if (chosen.length === 0 || uploading) return;
     setRefused((all) => ({ ...all, [q.id]: "" }));
-    for (const [i, file] of files.entries()) {
-      setUploading({ questionId: q.id, done: i, total: files.length });
+    const rules = uploadsFor(q.type);
+    for (const [i, picked] of chosen.entries()) {
+      const file = withEnding(picked);
+      setUploading({ questionId: q.id, done: i, total: chosen.length, share: null });
       let problem = "";
-      if (!FILE_TYPES.test(file.name)) problem = "Please choose a photo (JPG, PNG, WEBP) or a PDF.";
-      else if (file.size > MAX_FILE_BYTES) problem = "The file is too big. The limit is 20 MB.";
+      if (!rules.types.test(file.name)) problem = rules.wrong;
+      else if (file.size > rules.max) problem = `The file is too big. The limit is ${rules.limit}.`;
       else {
         try {
-          setFiles(q.id, (await uploadAnswerFile(paper.id, q.id, file)).files);
+          const sent =
+            isMedia(q.type) && file.size > FORM_UPLOAD_LIMIT
+              ? await uploadBigFile(paper.id, q.id, file, (share) =>
+                  setUploading({ questionId: q.id, done: i, total: chosen.length, share }),
+                )
+              : await uploadAnswerFile(paper.id, q.id, file);
+          setFiles(q.id, sent.files);
         } catch (err) {
           if (err instanceof ApiError && err.code === "handed_in") void reload();
           problem = errorMessage(err);
@@ -231,7 +284,7 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
   };
 
   const question = paper.questions[index];
-  const answered = paper.questions.filter((q) => isAnswered(answers[q.id])).length;
+  const answered = paper.questions.filter((q) => hasAnswer(answers[q.id])).length;
   const total = paper.questions.length;
   const lastOne = index === total - 1;
 
@@ -273,7 +326,7 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
               </p>
             </div>
             <div>
-              <PlainText text={question.text} className="text-base font-medium leading-relaxed" />
+              <QuestionText question={question} className="text-base font-medium leading-relaxed" />
               <QuestionImage key={question.id} url={pictures[question.id] ?? question.image_url} onRenew={renewPictures} />
             </div>
 
@@ -283,9 +336,11 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
               answer={answers[question.id]}
               negative={paper.exam.negative_marks}
               disabled={submitting}
-              uploading={uploading?.questionId === question.id ? `Uploading ${uploading.done + 1} of ${uploading.total}...` : ""}
+              uploading={uploading?.questionId === question.id ? uploadText(uploading) : ""}
+              share={uploading?.questionId === question.id ? uploading.share : null}
               onChange={(part, typing) => change(question, part, typing)}
               onUpload={(e) => upload(question, e)}
+              onRecorded={(file) => void sendFiles(question, [file])}
               onRemoveFile={(f) => removeFile(question, f)}
             />
             <ErrorLine>{refused[question.id]}</ErrorLine>
@@ -329,14 +384,23 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
           title="Submit your answers?"
           confirmLabel="Submit"
           busy={submitting}
+          waiting={Boolean(uploading)}
           error={submitError}
           onConfirm={submit}
           onClose={() => {
             if (!submitting) setAsking(false);
           }}
         >
+          {uploading && (
+            <span className="block mb-2 text-amber-400 font-semibold" role="status">
+              A file is still uploading. You can submit when it has finished.
+            </span>
+          )}
           {answered === total ? (
-            <>You have answered all {total} questions. You can&apos;t change them after this.</>
+            <>
+              You have answered {total === 1 ? "the question" : `all ${total} questions`}. You can&apos;t change
+              anything after this.
+            </>
           ) : (
             <>
               You have answered {answered} of {total}.{" "}
@@ -350,6 +414,11 @@ export default function WritingPaper({ paper, onFinished }: { paper: MyPaper; on
   );
 }
 
+function uploadText({ done, total, share }: { done: number; total: number; share: number | null }) {
+  const which = total > 1 ? ` ${done + 1} of ${total}` : "";
+  return `Uploading${which}...${share === null ? "" : ` ${Math.floor(share * 100)}%`}`;
+}
+
 const picturesOf = (paper: MyPaper): Record<number, string | null> =>
   Object.fromEntries(paper.questions.map((q) => [q.id, q.image_url]));
 
@@ -361,8 +430,12 @@ function readClock(deadline: string | null, serverNow: string | null) {
   };
 }
 
+const DAY = 24 * 60 * 60_000;
+
 function TimeLeft({ ms }: { ms: number }) {
   const low = ms < 5 * 60_000;
+  // Work sent in by a last date can be days away, where a ticking clock would read 71:57:09.
+  const days = Math.floor(ms / DAY);
   return (
     <span
       role="timer"
@@ -372,7 +445,7 @@ function TimeLeft({ ms }: { ms: number }) {
       }`}
     >
       <Clock className="w-4 h-4" aria-hidden="true" />
-      {fmtLeft(ms)}
+      {days >= 1 ? `${plural(days, "day")} left` : fmtLeft(ms)}
     </span>
   );
 }
@@ -404,7 +477,7 @@ function Numbers({
   onChoose: (index: number) => void;
 }) {
   return questions.map((q, i) => {
-    const done = isAnswered(answers[q.id]);
+    const done = hasAnswer(answers[q.id]);
     return (
       <button
         key={q.id}
@@ -428,8 +501,10 @@ function AnswerBox({
   negative,
   disabled,
   uploading,
+  share,
   onChange,
   onUpload,
+  onRecorded,
   onRemoveFile,
 }: {
   question: PaperQuestion;
@@ -437,10 +512,49 @@ function AnswerBox({
   negative: number;
   disabled: boolean;
   uploading: string;
-  onChange: (part: { selected: number[] } | { text: string }, typing?: boolean) => void;
+  share: number | null;
+  onChange: (part: AnswerDraft, typing?: boolean) => void;
   onUpload: (e: ChangeEvent<HTMLInputElement>) => void;
+  onRecorded: (file: File) => void;
   onRemoveFile: (file: AnswerFile) => void;
 }) {
+  const response = answer.response ?? [];
+  if (question.type === "BLANK") {
+    return <BlanksInput question={question} value={response} disabled={disabled} onChange={(value) => onChange({ response: value }, true)} />;
+  }
+  if (question.type === "MATCH") {
+    return <MatchInput question={question} value={response} disabled={disabled} onChange={(value) => onChange({ response: value })} />;
+  }
+  if (question.type === "ORDER") {
+    return <OrderInput question={question} value={answer.selected} disabled={disabled} onChange={(value) => onChange({ selected: value })} />;
+  }
+  if (question.type === "NUMBER") {
+    return <NumberInput value={answer.text} disabled={disabled} onChange={(value) => onChange({ text: value }, true)} />;
+  }
+  if (isMedia(question.type)) {
+    const video = question.type === "VIDEO";
+    const busy = disabled || Boolean(uploading);
+    return (
+      <div className="space-y-4">
+        <p className="text-xs text-zinc-500">
+          {video
+            ? "Record a video here, or choose one from your phone or computer (up to 1 GB)."
+            : "Record your answer here, or choose an audio file (up to 100 MB)."}{" "}
+          You can add up to 5. Keep this page open until the upload has finished.
+        </p>
+        <AnswerFiles files={answer.files} sound={!video} onRemove={onRemoveFile} disabled={busy} />
+        {uploading && <UploadBar label={uploading} share={share} />}
+        <div className="flex flex-wrap items-start gap-2">
+          <Recorder kind={video ? "video" : "audio"} disabled={busy || answer.files.length >= 5} onKeep={onRecorded} />
+          <label className={`${secondaryBtn} cursor-pointer ${busy || answer.files.length >= 5 ? "opacity-50 pointer-events-none" : ""}`}>
+            <Upload className="w-4 h-4" />
+            {video ? "Choose a video" : "Choose an audio file"}
+            <input type="file" accept={video ? "video/*" : "audio/*"} className="sr-only" disabled={busy} onChange={onUpload} />
+          </label>
+        </div>
+      </div>
+    );
+  }
   if (isChoice(question.type)) {
     const single = question.type === "SINGLE";
     return (
@@ -523,6 +637,21 @@ function AnswerBox({
               onChange={onUpload}
             />
           </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UploadBar({ label, share }: { label: string; share: number | null }) {
+  return (
+    <div className="space-y-1.5" role="status">
+      <p className="text-sm text-zinc-300 flex items-center gap-2">
+        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> {label}
+      </p>
+      {share !== null && (
+        <div className="h-2 rounded-full bg-white/10 overflow-hidden max-w-md">
+          <div className="h-full bg-[#facc15] transition-[width]" style={{ width: `${Math.floor(share * 100)}%` }} />
         </div>
       )}
     </div>

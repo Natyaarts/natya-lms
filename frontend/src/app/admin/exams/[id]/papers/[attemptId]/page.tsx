@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import AnswerFiles from "@/components/exams/AnswerFiles";
-import OptionList from "@/components/exams/OptionList";
+import AnswerView, { hasAnswer, QuestionText } from "@/components/exams/AnswerView";
 import {
   cardCls,
   ErrorLine,
@@ -16,23 +15,22 @@ import {
   NoticeLine,
   PassPill,
   Pill,
-  PlainText,
   primaryBtn,
   QuestionImage,
   secondaryBtn,
   Spinner,
   useLeaveWarning,
 } from "@/components/exams/ui";
-import { fmtMarks, fmtWhen, isChoice } from "@/lib/exams";
-import { getPaper, savePaper, type MarkingPaper, type PaperQuestion } from "@/lib/examsApi";
+import { fmtMarks, fmtWhen, isAuto } from "@/lib/exams";
+import { getPaper, savePaper, type MarkingPaper } from "@/lib/examsApi";
 
 interface Entry {
   marks: string;
   feedback: string;
 }
 
-const written = (paper: MarkingPaper) => paper.questions.filter((q) => !isChoice(q.type));
-const isBlank = (q: PaperQuestion) => !q.answer.text.trim() && q.answer.files.length === 0;
+/** The answers the teacher marks; the computer marks the others. */
+const written = (paper: MarkingPaper) => paper.questions.filter((q) => !isAuto(q.type));
 const entriesOf = (paper: MarkingPaper): Record<number, Entry> =>
   Object.fromEntries(
     written(paper).map((q) => [
@@ -174,27 +172,27 @@ export default function MarkPaperPage() {
             <span className="text-sm font-bold text-[#facc15] pt-0.5">{i + 1}.</span>
             <div className="flex-1 min-w-0 space-y-3">
               <div>
-                <PlainText text={q.text} className="text-sm font-medium text-white" />
+                <QuestionText question={q} className="text-sm font-medium text-white" />
                 <QuestionImage url={q.image_url} />
               </div>
-              {isChoice(q.type) ? (
+              {isAuto(q.type) ? (
                 <>
-                  <OptionList options={q.options} selected={q.answer.selected} />
+                  <AnswerView question={q} answer={q.answer} />
+                  {q.explanation && (
+                    <p className="text-xs text-zinc-400 whitespace-pre-wrap break-words">
+                      <span className="font-semibold text-zinc-300">Why: </span>
+                      {q.explanation}
+                    </p>
+                  )}
                   <p className="text-sm text-zinc-400">
-                    {q.answer.selected.length === 0 && "Not answered. "}
+                    {!hasAnswer(q.answer) && "Not answered. "}
                     <span className="font-semibold text-white">{fmtMarks(q.answer.marks)}</span> / {fmtMarks(q.marks)}
+                    <span className="text-xs text-zinc-500"> (marked automatically)</span>
                   </p>
                 </>
               ) : (
                 <>
-                  {isBlank(q) ? (
-                    <p className="text-sm text-zinc-500">Not answered.</p>
-                  ) : (
-                    <div className="bg-black/30 border border-white/5 rounded-xl p-4 space-y-3">
-                      {q.answer.text.trim() && <PlainText text={q.answer.text} className="text-sm text-zinc-200 leading-relaxed" />}
-                      <AnswerFiles files={q.answer.files} />
-                    </div>
-                  )}
+                  <AnswerView question={q} answer={q.answer} />
                   {q.explanation && (
                     <p className="text-xs text-zinc-400 whitespace-pre-wrap break-words">
                       <span className="font-semibold text-zinc-300">Model answer: </span>

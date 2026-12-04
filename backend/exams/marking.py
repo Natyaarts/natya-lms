@@ -1,15 +1,42 @@
 """Handing in, marking and working out results. The only place marks are computed."""
+import re
+import unicodedata
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import ZERO, Exam, ExamAnswer, ExamAttempt
+from .models import ZERO, Exam, ExamAnswer, ExamAttempt, ExamQuestion
 
 # An answer already on its way when the clock reaches zero still counts.
 GRACE = timedelta(seconds=20)
+
+
+NUMBER_TEXT = re.compile(r"[-+]?(\d+(\.\d*)?|\.\d+)")
+
+
+def parse_number(text):
+    """A typed number as a Decimal ("1,200" and " 3.5 " are fine), or None."""
+    cleaned = re.sub(r"[\s,]", "", str(text or ""))
+    if not cleaned or len(cleaned) > 30 or not NUMBER_TEXT.fullmatch(cleaned):
+        return None
+    try:
+        return Decimal(cleaned)
+    except InvalidOperation:
+        return None
+
+
+def plain_number(value):
+    """Decimal("2.50") -> "2.5", Decimal("1E+2") -> "100"."""
+    text = format(value.normalize(), "f")
+    return "0" if text in ("-0", "") else text
+
+
+def same_words(text):
+    """Typed words as they are compared: capitals, extra spaces and a full stop at the end don't count."""
+    return unicodedata.normalize("NFC", " ".join(str(text).split())).strip(" .").casefold()
 
 
 def choice_marks(question, selected, negative_marks):
@@ -18,6 +45,43 @@ def choice_marks(question, selected, negative_marks):
     if not chosen:
         return ZERO
     return question.marks if chosen == question.correct_ids else -negative_marks
+
+
+def part_marks(question, right, parts):
+    """A share of the marks: 2 of 3 blanks right gives two thirds."""
+    if not parts or not right:
+        return ZERO
+    return (question.marks * right / parts).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def auto_marks(question, answer, negative_marks):
+    """Marks for an answer the computer marks (question.is_auto)."""
+    T = ExamQuestion.Type
+    key = question.options or []
+    if question.is_choice:
+        return choice_marks(question, answer.selected, negative_marks)
+    if question.type == T.BLANK:
+        typed = answer.response if isinstance(answer.response, list) else []
+        right = sum(
+            1 for i, blank in enumerate(key)
+            if i < len(typed) and isinstance(typed[i], str) and typed[i].strip()
+            and same_words(typed[i]) in {same_words(a) for a in blank.get("answers", [])}
+        )
+        return part_marks(question, right, len(key))
+    if question.type == T.MATCH:
+        chosen = answer.response if isinstance(answer.response, list) else []
+        right = sum(1 for i, pair in enumerate(key) if i < len(chosen) and chosen[i] == pair.get("match_id"))
+        return part_marks(question, right, len(key))
+    if question.type == T.ORDER:
+        # Full marks only when the whole order is right.
+        return question.marks if answer.selected and answer.selected == [o["id"] for o in key] else ZERO
+    if question.type == T.NUMBER:
+        given = parse_number(answer.text)
+        if given is None or not key:
+            return ZERO
+        value, allowed = Decimal(key[0]["value"]), Decimal(key[0].get("tolerance") or "0")
+        return question.marks if abs(given - value) <= allowed else ZERO
+    raise ValueError(f"{question.type} is marked by the teacher")
 
 
 def percentage_of(score, max_score):
@@ -55,8 +119,8 @@ def hand_in(attempt_id, when=None, auto=False):
             if answer is None:
                 # Left out: nothing to mark.
                 new.append(ExamAnswer(attempt=attempt, question=question, marks=ZERO))
-            elif question.is_choice:
-                answer.marks = choice_marks(question, answer.selected, exam.negative_marks)
+            elif question.is_auto:
+                answer.marks = auto_marks(question, answer, exam.negative_marks)
                 marked.append(answer)
             elif not (answer.text.strip() or answer.files.all()):
                 answer.marks = ZERO
@@ -89,7 +153,7 @@ def mark_written(attempt_id, marks_by_question, remarks, user):
     with transaction.atomic():
         attempt = ExamAttempt.objects.select_for_update().get(pk=attempt_id)
         for answer in attempt.answers.select_related("question"):
-            if answer.question_id in marks_by_question and not answer.question.is_choice:
+            if answer.question_id in marks_by_question and not answer.question.is_auto:
                 answer.marks, answer.feedback = marks_by_question[answer.question_id]
                 answer.save(update_fields=["marks", "feedback", "updated_at"])
         attempt.remarks = remarks
@@ -111,8 +175,8 @@ def remark(exam):
                     attempt.save(update_fields=["passed"])
                 continue
             for answer in attempt.answers.select_related("question"):
-                if answer.question.is_choice:
-                    answer.marks = choice_marks(answer.question, answer.selected, exam.negative_marks)
+                if answer.question.is_auto:
+                    answer.marks = auto_marks(answer.question, answer, exam.negative_marks)
                     answer.save(update_fields=["marks", "updated_at"])
             update_result(attempt)
 

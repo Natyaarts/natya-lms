@@ -10,12 +10,14 @@ import NotificationBell from "@/components/NotificationBell";
 import ChatNotificationBadge from "./ChatNotificationBadge";
 import AccountMenu from "./AccountMenu";
 import MobileNavDrawer from "./MobileNavDrawer";
+import { ExamsToDoBadge, useExamsToDo } from "./useExamsToDo";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 
 export default function AppHeader() {
   const pathname = usePathname();
   const { isAuthenticated, loading } = useAuth();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const examsToDo = useExamsToDo(isAuthenticated && !loading);
 
   // Suppress AppHeader on routes that have specialized shells or full-screen modes
   if (!pathname) return null;
@@ -81,6 +83,7 @@ export default function AppHeader() {
                   }`}
                 >
                   {link.name}
+                  {link.href === "/exams" && <ExamsToDoBadge count={examsToDo} />}
                 </Link>
               );
             })}
@@ -135,7 +138,7 @@ export default function AppHeader() {
       </header>
 
       {/* Responsive Slide-over Drawer for Tablet/Mobile */}
-      <MobileNavDrawer isOpen={isMobileOpen} onClose={() => setIsMobileOpen(false)} />
+      <MobileNavDrawer isOpen={isMobileOpen} onClose={() => setIsMobileOpen(false)} examsToDo={examsToDo} />
     </>
   );
 }

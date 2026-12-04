@@ -17,7 +17,7 @@ import {
   secondaryBtn,
   Spinner,
 } from "@/components/exams/ui";
-import { examFacts, fmtMarks, fmtRange, fmtWhen, plural } from "@/lib/exams";
+import { examFacts, fmtMarks, fmtRange, fmtWhen, isLive, plural } from "@/lib/exams";
 import { getMyExam, startExam, type MyExamDetail } from "@/lib/examsApi";
 
 const REFRESH_MS = 20_000;
@@ -109,7 +109,7 @@ export default function MyExamPage() {
                   <p className="text-sm text-zinc-300">{whyNot(exam)}</p>
                 )}
               </div>
-              {exam.kind === "PRACTICAL" && exam.result && (
+              {isLive(exam.kind) && exam.result && (
                 <div className="mt-5 border-t border-white/5 pt-5">
                   <p className="flex flex-wrap items-center gap-3">
                     <span className="text-3xl font-bold text-[#facc15]">
@@ -178,7 +178,7 @@ export default function MyExamPage() {
 }
 
 function whyNot(exam: MyExamDetail): string {
-  if (exam.kind === "PRACTICAL") {
+  if (isLive(exam.kind)) {
     return exam.result ? "" : exam.phase === "UPCOMING" ? "This is taken live with your teacher." : "Your marks will be here when your teacher gives them out.";
   }
   if (exam.phase === "UPCOMING") return "You can start when it opens. Keep this page open, the Start button will appear.";

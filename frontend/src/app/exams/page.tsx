@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ClipboardList } from "lucide-react";
 import { cardCls, KindPill, LoadProblem, PassPill, PhasePill, Pill, primaryBtn, secondaryBtn, Spinner } from "@/components/exams/ui";
-import { examFacts, fmtMarks, fmtRange, groupMyExams } from "@/lib/exams";
+import { examFacts, fmtMarks, fmtRange, groupMyExams, isLive } from "@/lib/exams";
 import { ApiError, listMyExams, type MyExam } from "@/lib/examsApi";
 
 const REFRESH_MS = 60_000;
@@ -122,7 +122,7 @@ function MyStatus({ exam }: { exam: MyExam }) {
   if (exam.my_state === "WAITING") return <span className="text-sm text-zinc-300">Waiting for marks</span>;
   if (exam.my_state === "MISSED") return <Pill className="bg-red-500/10 text-red-400 border-red-500/20">Not taken</Pill>;
   if (exam.my_state === "WRITING") return <Pill className="bg-blue-500/10 text-blue-400 border-blue-500/20">Started</Pill>;
-  if (exam.kind === "PRACTICAL") return <span className="text-sm text-zinc-400">Taken live with your teacher</span>;
+  if (isLive(exam.kind)) return <span className="text-sm text-zinc-400">Taken live with your teacher</span>;
   return <span />;
 }
 
@@ -137,7 +137,7 @@ function MyAction({ exam }: { exam: MyExam }) {
       </Link>
     );
   }
-  if (exam.result && exam.kind !== "PRACTICAL") {
+  if (exam.result && !isLive(exam.kind)) {
     return <Link href={`/exams/attempt/${exam.result.attempt_id}`} className={secondaryBtn}>See result</Link>;
   }
   return <Link href={`/exams/${exam.id}`} className={secondaryBtn}>Details</Link>;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ClipboardList, Mic, PenLine, Repeat, X, type LucideIcon } from "lucide-react";
+import { ClipboardList, Drama, FolderOpen, Mic, Music, PenLine, Repeat, Video, X, type LucideIcon } from "lucide-react";
 import { EXAM_KINDS, PHASE_LABELS, splitLinks } from "@/lib/exams";
 import { ApiError, type ExamKind, type ExamPhase } from "@/lib/examsApi";
 
@@ -23,7 +23,11 @@ export const KIND_ICONS: Record<ExamKind, LucideIcon> = {
   MCQ: ClipboardList,
   MOCK: Repeat,
   WRITTEN: PenLine,
-  PRACTICAL: Mic,
+  VIDEO: Video,
+  AUDIO: Music,
+  ASSIGNMENT: FolderOpen,
+  PRACTICAL: Drama,
+  VIVA: Mic,
 };
 
 const PHASE_STYLE: Record<ExamPhase, string> = {
@@ -157,6 +161,7 @@ export function ConfirmModal({
   confirmLabel,
   danger = false,
   busy,
+  waiting = false,
   error,
   onConfirm,
   onClose,
@@ -166,6 +171,8 @@ export function ConfirmModal({
   confirmLabel: string;
   danger?: boolean;
   busy: boolean;
+  /** The confirm button waits (something is not ready yet); Not now still works. */
+  waiting?: boolean;
   error: string;
   onConfirm: () => void;
   onClose: () => void;
@@ -177,7 +184,7 @@ export function ConfirmModal({
         <ErrorLine>{error}</ErrorLine>
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
           <button type="button" onClick={onClose} className={secondaryBtn} disabled={busy}>Not now</button>
-          <button type="button" onClick={onConfirm} className={danger ? dangerBtn : primaryBtn} disabled={busy}>
+          <button type="button" onClick={onConfirm} className={danger ? dangerBtn : primaryBtn} disabled={busy || waiting}>
             {busy ? "Please wait..." : confirmLabel}
           </button>
         </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { fromInputs, plural, toInputs } from "@/lib/exams";
+import { fromInputs, isLive, isSubmission, plural, toInputs } from "@/lib/exams";
 import {
   createExam,
   listExamClasses,
@@ -86,7 +86,7 @@ function problemWith(f: FormState, kind: ExamKind): string {
   }
   const pass = Number(f.pass_percentage);
   if (f.pass_percentage.trim() === "" || !(pass >= 0 && pass <= 100)) return "The pass mark must be between 0 and 100.";
-  if (kind === "PRACTICAL" && f.practical_marks && !(Number(f.practical_marks) > 0)) return "Total marks must be more than 0.";
+  if (isLive(kind) && f.practical_marks && !(Number(f.practical_marks) > 0)) return "Total marks must be more than 0.";
   if (f.negative_marks && !(Number(f.negative_marks) >= 0)) return "Marks cut for a wrong answer can't be below 0.";
   return "";
 }
@@ -116,8 +116,10 @@ export default function ExamForm({
 
   const started = Boolean(exam && exam.started_count > 0);
   const readOnly = Boolean(exam && !exam.can_manage);
-  const practical = kind === "PRACTICAL";
+  const practical = isLive(kind);
   const mock = kind === "MOCK";
+  // Recordings and assignments are sent in by a last date, often days later.
+  const submission = isSubmission(kind);
 
   useEffect(() => {
     let cancelled = false;
@@ -236,7 +238,7 @@ export default function ExamForm({
 
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            <p className={labelCls}>Starts</p>
+            <p className={labelCls}>{submission ? "Opens" : "Starts"}</p>
             <div className="flex gap-2">
               <input
                 type="date"
@@ -246,8 +248,9 @@ export default function ExamForm({
                 onChange={(e) => {
                   const date = e.target.value;
                   setSaved(false);
-                  // Most exams end on the day they start. A mock test may stay open, so leave it.
-                  setForm((f) => ({ ...f, startDate: date, endDate: f.endDate || (mock ? "" : date) }));
+                  // Most exams end on the day they start. A mock test may stay open, and work is
+                  // usually sent in days later, so leave those.
+                  setForm((f) => ({ ...f, startDate: date, endDate: f.endDate || (mock || submission ? "" : date) }));
                 }}
                 className={inputCls}
               />
@@ -262,7 +265,7 @@ export default function ExamForm({
             </div>
           </div>
           <div>
-            <p className={labelCls}>{mock ? "Ends (leave empty to keep it open)" : "Ends"}</p>
+            <p className={labelCls}>{mock ? "Ends (leave empty to keep it open)" : submission ? "Last date to send in" : "Ends"}</p>
             <div className="flex gap-2">
               <input
                 type="date"
@@ -342,7 +345,7 @@ export default function ExamForm({
               className={inputCls}
             />
           </div>
-          {!practical && (
+          {!practical && !submission && (
             <div>
               <label htmlFor="exam-negative" className={labelCls}>Marks cut for a wrong choice</label>
               <input
@@ -372,7 +375,7 @@ export default function ExamForm({
               onChange={(v) => set("instant_results", v)}
               label="Show marks as soon as a student submits"
               note={
-                kind === "WRITTEN"
+                kind === "WRITTEN" || submission
                   ? "Shown once you have marked their paper. If off, marks wait until you give out results."
                   : "If off, marks wait until you give out results."
               }

@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { fmtMarks, fmtWhen, isChoice } from "@/lib/exams";
+import { fmtMarks, fmtWhen, isAuto, isChoice } from "@/lib/exams";
 import type { MyPaper } from "@/lib/examsApi";
-import AnswerFiles from "./AnswerFiles";
-import OptionList from "./OptionList";
+import AnswerView, { hasAnswer, QuestionText } from "./AnswerView";
 import { cardCls, PassPill, PlainText, QuestionImage, secondaryBtn } from "./ui";
 
 /** A submitted paper, as its student may see it right now. */
@@ -59,21 +58,12 @@ export default function FinishedPaper({ paper }: { paper: MyPaper }) {
             <span className="text-sm font-bold text-[#facc15] pt-0.5">{i + 1}.</span>
             <div className="flex-1 min-w-0 space-y-3">
               <div>
-                <PlainText text={q.text} className="text-sm font-medium text-white" />
+                <QuestionText question={q} className="text-sm font-medium text-white" />
                 <QuestionImage url={q.image_url} />
               </div>
-              {isChoice(q.type) ? (
-                <OptionList options={q.options} selected={q.answer.selected} />
-              ) : (
-                (q.answer.text.trim() || q.answer.files.length > 0) && (
-                  <div className="bg-black/30 border border-white/5 rounded-xl p-4 space-y-3">
-                    {q.answer.text.trim() && <PlainText text={q.answer.text} className="text-sm text-zinc-200 leading-relaxed" />}
-                    <AnswerFiles files={q.answer.files} />
-                  </div>
-                )
-              )}
+              {(isChoice(q.type) || hasAnswer(q.answer)) && <AnswerView question={q} answer={q.answer} />}
               <p className="text-sm text-zinc-400">
-                {!q.answer.selected.length && !q.answer.text.trim() && !q.answer.files.length && "Not answered. "}
+                {!hasAnswer(q.answer) && "Not answered. "}
                 <span className="font-semibold text-white">{fmtMarks(q.answer.marks)}</span> / {fmtMarks(q.marks)}
               </p>
               {q.answer.feedback && (
@@ -84,7 +74,7 @@ export default function FinishedPaper({ paper }: { paper: MyPaper }) {
               )}
               {q.explanation && (
                 <p className="text-sm text-zinc-400 whitespace-pre-wrap break-words">
-                  <span className="font-semibold text-zinc-300">{isChoice(q.type) ? "Why: " : "Model answer: "}</span>
+                  <span className="font-semibold text-zinc-300">{isAuto(q.type) ? "Why: " : "Model answer: "}</span>
                   {q.explanation}
                 </p>
               )}

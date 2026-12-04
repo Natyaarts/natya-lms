@@ -19,6 +19,7 @@ urlpatterns = [
 
     # Students
     path('', student.MyExamsView.as_view(), name='my-exams'),
+    path('todo/', student.MyExamsTodoView.as_view(), name='my-exams-todo'),
     path('<int:pk>/', student.MyExamView.as_view(), name='my-exam'),
     path('<int:pk>/start/', student.StartExamView.as_view(), name='my-exam-start'),
     path('attempts/<int:pk>/', student.AttemptView.as_view(), name='exam-attempt'),
@@ -26,5 +27,7 @@ urlpatterns = [
     path('attempts/<int:pk>/submit/', student.SubmitAttemptView.as_view(), name='exam-attempt-submit'),
     path('attempts/<int:pk>/answers/<int:question_id>/', student.AnswerView.as_view(), name='exam-answer'),
     path('attempts/<int:pk>/answers/<int:question_id>/files/', student.AnswerFilesView.as_view(), name='exam-answer-files'),
+    path('attempts/<int:pk>/answers/<int:question_id>/upload-link/', student.AnswerUploadLinkView.as_view(), name='exam-answer-upload-link'),
+    path('attempts/<int:pk>/answers/<int:question_id>/upload-done/', student.AnswerUploadDoneView.as_view(), name='exam-answer-upload-done'),
     path('attempts/<int:pk>/files/<int:file_id>/', student.AnswerFileView.as_view(), name='exam-answer-file'),
 ]

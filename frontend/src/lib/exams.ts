@@ -11,11 +11,21 @@ import type {
 } from "@/lib/examsApi";
 
 export const EXAM_KINDS: { value: ExamKind; label: string; note: string }[] = [
-  { value: "MCQ", label: "MCQ test", note: "Students choose answers. Marked automatically." },
+  { value: "MCQ", label: "MCQ test", note: "Choices, blanks, pairs, order or a number. Marked automatically." },
   { value: "MOCK", label: "Mock test", note: "For practice. Many tries, and answers are shown at once." },
   { value: "WRITTEN", label: "Written exam", note: "Typed answers or photos of answer sheets. You give the marks." },
-  { value: "PRACTICAL", label: "Practical / viva", note: "Taken live with you. You enter each student's marks." },
+  { value: "VIDEO", label: "Performance video", note: "Students record or upload a video of their performance. You give the marks." },
+  { value: "AUDIO", label: "Singing / audio test", note: "Students record or upload their singing or recitation. You give the marks." },
+  { value: "ASSIGNMENT", label: "Assignment / project", note: "Students send in their work by a last date: typed, photos, PDF or recordings." },
+  { value: "PRACTICAL", label: "Practical", note: "Taken live with you. You enter each student's marks." },
+  { value: "VIVA", label: "Viva / oral", note: "You ask questions live. You enter each student's marks." },
 ];
+
+/** Taken live with the teacher, who enters the marks: no questions, nothing to write. */
+export const isLive = (kind: ExamKind) => kind === "PRACTICAL" || kind === "VIVA";
+
+/** Students send in recordings or work by a last date. */
+export const isSubmission = (kind: ExamKind) => kind === "VIDEO" || kind === "AUDIO" || kind === "ASSIGNMENT";
 
 export const PHASE_LABELS: Record<ExamPhase, string> = {
   DRAFT: "Draft",
@@ -27,19 +37,65 @@ export const PHASE_LABELS: Record<ExamPhase, string> = {
 export const QUESTION_TYPES: { value: QuestionType; label: string }[] = [
   { value: "SINGLE", label: "Choose one answer" },
   { value: "MULTIPLE", label: "Choose one or more answers" },
+  { value: "BLANK", label: "Fill in the blanks" },
+  { value: "MATCH", label: "Match the pairs" },
+  { value: "ORDER", label: "Put in order" },
+  { value: "NUMBER", label: "Number answer" },
   { value: "SHORT", label: "Short typed answer" },
   { value: "LONG", label: "Long typed answer (files allowed)" },
   { value: "FILE", label: "Upload photos or PDF" },
+  { value: "AUDIO", label: "Audio answer (record or upload)" },
+  { value: "VIDEO", label: "Video answer (record or upload)" },
 ];
+
+/** Marked by the computer when the paper is handed in. */
+const AUTO_TYPES: QuestionType[] = ["SINGLE", "MULTIPLE", "BLANK", "MATCH", "ORDER", "NUMBER"];
+/** Marked by the teacher. */
+const TEACHER_TYPES: QuestionType[] = ["SHORT", "LONG", "FILE", "AUDIO", "VIDEO"];
 
 export const questionTypeLabel = (type: QuestionType) =>
   QUESTION_TYPES.find((t) => t.value === type)?.label ?? type;
 
 export const isChoice = (type: QuestionType) => type === "SINGLE" || type === "MULTIPLE";
+export const isAuto = (type: QuestionType) => AUTO_TYPES.includes(type);
+export const isMedia = (type: QuestionType) => type === "AUDIO" || type === "VIDEO";
 
-/** An MCQ test is marked automatically, so it only has questions with options. */
-export const questionTypesFor = (kind: ExamKind) =>
-  kind === "MCQ" ? QUESTION_TYPES.filter((t) => isChoice(t.value)) : QUESTION_TYPES;
+/**
+ * An MCQ test is marked automatically, so its questions are too. Videos, singing and
+ * assignments are marked by the teacher. Mock tests and written exams can have any.
+ */
+export function questionTypesFor(kind: ExamKind) {
+  if (kind === "MCQ") return QUESTION_TYPES.filter((t) => AUTO_TYPES.includes(t.value));
+  if (isSubmission(kind)) return QUESTION_TYPES.filter((t) => TEACHER_TYPES.includes(t.value));
+  if (isLive(kind)) return [];
+  return QUESTION_TYPES;
+}
+
+export function defaultQuestionType(kind: ExamKind): QuestionType {
+  if (kind === "WRITTEN" || kind === "ASSIGNMENT") return "LONG";
+  if (kind === "VIDEO" || kind === "AUDIO") return kind;
+  return "SINGLE";
+}
+
+/** A blank in a Fill-in-the-blanks question is written as three or more underscores. */
+export const countBlanks = (text: string) => (text.match(/_{3,}/g) ?? []).length;
+
+/** The words around the blanks: "By ___ in ___." -> ["By ", " in ", "."]. */
+export const splitAtBlanks = (text: string) => text.split(/_{3,}/);
+
+/** A typed number ("1,200", " 3.5 "), or null. Same rule as the server. */
+export function parseNumber(text: string): number | null {
+  const cleaned = text.replace(/[\s,]/g, "");
+  if (!cleaned || cleaned.length > 30 || !/^[-+]?(\d+(\.\d*)?|\.\d+)$/.test(cleaned)) return null;
+  return Number(cleaned);
+}
+
+/** Accepted answers typed as "Bharata / Bharata Muni". */
+export const splitAnswers = (typed: string) =>
+  typed
+    .split("/")
+    .map((a) => a.trim())
+    .filter(Boolean);
 
 export const STUDENT_STATES: Record<StudentState, string> = {
   NOT_STARTED: "Not started",
@@ -108,7 +164,7 @@ export function fromInputs(date: string, time: string) {
 /** "20 questions, 40 marks, 30 minutes". */
 export function examFacts(exam: ExamBase) {
   const facts: string[] = [];
-  if (exam.kind !== "PRACTICAL") facts.push(plural(exam.question_count, "question"));
+  if (!isLive(exam.kind)) facts.push(plural(exam.question_count, "question"));
   if (exam.total_marks !== null) facts.push(`${fmtMarks(exam.total_marks)} marks`);
   if (exam.duration_minutes) facts.push(plural(exam.duration_minutes, "minute"));
   if (exam.kind === "MOCK") {
@@ -122,7 +178,7 @@ export function examFacts(exam: ExamBase) {
 /** The student's list: what needs them first, then what is coming, then the rest (newest first). */
 export function groupMyExams(exams: MyExam[]) {
   const startOf = (e: MyExam) => (e.starts_at ? Date.parse(e.starts_at) : 0);
-  const open = exams.filter((e) => e.phase === "OPEN" && (e.can_start || e.active_attempt_id || e.kind === "PRACTICAL"));
+  const open = exams.filter((e) => e.phase === "OPEN" && (e.can_start || e.active_attempt_id || isLive(e.kind)));
   const upcoming = exams.filter((e) => e.phase === "UPCOMING");
   const rest = exams.filter((e) => !open.includes(e) && !upcoming.includes(e));
   return {

@@ -1,11 +1,12 @@
 """
-Exams a teacher conducts for their live classes: MCQ tests, mock tests, written exams and
-practicals/vivas.
+Exams a teacher conducts for their live classes: MCQ tests, mock tests, written exams,
+performance videos, singing/audio tests, assignments, practicals and vivas.
 
 Separate from courses.Assessment (a quiz inside a recorded course's module, which counts
 towards that course's completion and certificate). Nothing here touches either of those.
 """
 import os
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -35,7 +36,16 @@ class Exam(models.Model):
         MCQ = "MCQ", "MCQ test"
         MOCK = "MOCK", "Mock test"
         WRITTEN = "WRITTEN", "Written exam"
-        PRACTICAL = "PRACTICAL", "Practical / viva"
+        VIDEO = "VIDEO", "Performance video"
+        AUDIO = "AUDIO", "Singing / audio test"
+        ASSIGNMENT = "ASSIGNMENT", "Assignment / project"
+        PRACTICAL = "PRACTICAL", "Practical"
+        VIVA = "VIVA", "Viva / oral"
+
+    # Taken live with the teacher, who enters each student's marks: no questions, no paper.
+    LIVE_KINDS = (Kind.PRACTICAL, Kind.VIVA)
+    # Students send in recordings or work by a last date, and the teacher marks them.
+    SUBMISSION_KINDS = (Kind.VIDEO, Kind.AUDIO, Kind.ASSIGNMENT)
 
     class Status(models.TextChoices):
         DRAFT = "DRAFT", "Draft"
@@ -97,7 +107,8 @@ class Exam(models.Model):
 
     @property
     def is_practical(self):
-        return self.kind == self.Kind.PRACTICAL
+        """A practical or a viva: marks only, entered by the teacher."""
+        return self.kind in self.LIVE_KINDS
 
     @property
     def is_mock(self):
@@ -113,15 +124,33 @@ class Exam(models.Model):
         return self.Phase.OPEN
 
 
+# Where a blank is in a "fill in the blanks" question: three or more underscores.
+BLANK_MARK = re.compile(r"_{3,}")
+
+
 class ExamQuestion(models.Model):
     class Type(models.TextChoices):
         SINGLE = "SINGLE", "Choose one"
         MULTIPLE = "MULTIPLE", "Choose one or more"
+        BLANK = "BLANK", "Fill in the blanks"
+        MATCH = "MATCH", "Match the pairs"
+        ORDER = "ORDER", "Put in order"
+        NUMBER = "NUMBER", "Number answer"
         SHORT = "SHORT", "Short answer"
         LONG = "LONG", "Long answer"
         FILE = "FILE", "Upload photos or PDF"
+        AUDIO = "AUDIO", "Audio answer"
+        VIDEO = "VIDEO", "Video answer"
 
     CHOICE_TYPES = (Type.SINGLE, Type.MULTIPLE)
+    # Marked by the computer when the paper is handed in.
+    AUTO_TYPES = (Type.SINGLE, Type.MULTIPLE, Type.BLANK, Type.MATCH, Type.ORDER, Type.NUMBER)
+    # Marked by the teacher.
+    TEACHER_TYPES = (Type.SHORT, Type.LONG, Type.FILE, Type.AUDIO, Type.VIDEO)
+    # The student answers with a recording.
+    MEDIA_TYPES = (Type.AUDIO, Type.VIDEO)
+    # The student may add files: photos or a PDF, or recordings.
+    FILE_TYPES = (Type.LONG, Type.FILE, Type.AUDIO, Type.VIDEO)
 
     exam = models.ForeignKey(Exam, related_name='questions', on_delete=models.CASCADE)
     order = models.PositiveIntegerField(default=0)
@@ -132,8 +161,16 @@ class ExamQuestion(models.Model):
         max_digits=6, decimal_places=2, default=Decimal("1.00"),
         validators=[MinValueValidator(Decimal("0.01")), MaxValueValidator(Decimal("1000.00"))],
     )
-    # [{"id": 1, "text": "...", "correct": true}] for choice questions, else [].
-    # "correct" must never reach a student before their result (see payloads).
+    # What the question needs besides its words. "correct", "answers", "match"/"match_id",
+    # "value" and "tolerance" are the answer key: never sent to a student before their result,
+    # and the order of a Put-in-order question is the key too (see payloads).
+    #   SINGLE, MULTIPLE: [{"id": 1, "text": "...", "correct": true}]
+    #   BLANK:  one per blank in the text: [{"id": 1, "answers": ["Bharata", "Bharata Muni"]}]
+    #   MATCH:  [{"id": 1, "text": "left side", "match": "right side", "match_id": 37}]
+    #   ORDER:  [{"id": 52, "text": "..."}], in the right order. The ids are random, so they
+    #           give nothing away.
+    #   NUMBER: [{"id": 1, "value": "3.5", "tolerance": "0"}]
+    #   Other types: []
     options = models.JSONField(default=list, blank=True)
     explanation = models.TextField(blank=True)
 
@@ -146,6 +183,10 @@ class ExamQuestion(models.Model):
     @property
     def is_choice(self):
         return self.type in self.CHOICE_TYPES
+
+    @property
+    def is_auto(self):
+        return self.type in self.AUTO_TYPES
 
     @property
     def correct_ids(self):
@@ -203,8 +244,13 @@ class ExamAttempt(models.Model):
 class ExamAnswer(models.Model):
     attempt = models.ForeignKey(ExamAttempt, related_name='answers', on_delete=models.CASCADE)
     question = models.ForeignKey(ExamQuestion, related_name='answers', on_delete=models.PROTECT)
+    # Choice questions: the option ids chosen. Put in order: the item ids in the student's order.
     selected = models.JSONField(default=list, blank=True)
+    # Typed answers, and the number of a Number question.
     text = models.TextField(blank=True)
+    # Fill in the blanks: what was typed in each blank. Match the pairs: the match_id chosen for
+    # each item on the left, in the question's order (null where nothing was chosen).
+    response = models.JSONField(default=list, blank=True)
     # Null until marked. Choice answers are marked automatically when the paper is handed in.
     marks = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     feedback = models.TextField(blank=True)
@@ -231,3 +277,14 @@ class ExamAnswerFile(models.Model):
 
     def __str__(self):
         return self.name
+
+
+def question_types_for(kind):
+    """The kinds of question an exam of this kind can have."""
+    if kind == Exam.Kind.MCQ:
+        return ExamQuestion.AUTO_TYPES
+    if kind in Exam.SUBMISSION_KINDS:
+        return ExamQuestion.TEACHER_TYPES
+    if kind in Exam.LIVE_KINDS:
+        return ()
+    return tuple(ExamQuestion.Type)
