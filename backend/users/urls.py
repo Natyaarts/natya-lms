@@ -7,7 +7,7 @@ from .views import (
     MentorshipViewSet, MyStudentsView, MyTeacherProfileView, MyMentorProfileView,
     AdminAuditLogListView, RequestAccountDeletionOTPView, VerifyAccountDeletionOTPView,
     AccountDeletionStatusView, CancelAccountDeletionRequestView, WatermarkLookupView,
-    ImpersonateView, StopImpersonationView
+    ImpersonateView, StopImpersonationView, IssueTestLoginCodeView
 )
 
 router = DefaultRouter()
@@ -27,6 +27,7 @@ urlpatterns = [
     path('lookup-watermark/', WatermarkLookupView.as_view(), name='lookup-watermark'),
     path('impersonate/', ImpersonateView.as_view(), name='impersonate'),
     path('impersonate/stop/', StopImpersonationView.as_view(), name='impersonate-stop'),
+    path('testing-login-code/', IssueTestLoginCodeView.as_view(), name='testing-login-code'),
     path('me/', CurrentUserView.as_view(), name='current-user'),
     path('me/students/', MyStudentsView.as_view(), name='my-students'),
     path('me/teacher-profile/', MyTeacherProfileView.as_view(), name='my-teacher-profile'),

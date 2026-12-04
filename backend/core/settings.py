@@ -1005,6 +1005,18 @@ APP_REVIEW_STATIC_OTP = os.environ.get('APP_REVIEW_STATIC_OTP', '').strip()
 # users log in, and a superuser can never impersonate another staff/superuser.
 IMPERSONATION_ENABLED = os.environ.get('IMPERSONATION_ENABLED', 'False').strip().lower() in ('true', '1')
 
+# Internal-testing app login codes (users/views.py IssueTestLoginCodeView):
+# lets a superuser generate a fresh, random, single-use OTP for a non-admin
+# account so an internal tester can sign into the MOBILE APP as that user
+# through the normal OTP screen (impersonation above is web-cookie only and
+# does not reach the app). Disabled by default -- the endpoint refuses every
+# request unless this is explicitly switched on in the server environment.
+# The code is a normal CSPRNG OTP (never predictable, never derived from the
+# phone number), expires on the standard 5-minute window, and is shown only to
+# the requesting superuser. A superuser can never issue a code for another
+# staff/superuser account, and real users' OTP login is never changed.
+TEST_LOGIN_CODES_ENABLED = os.environ.get('TEST_LOGIN_CODES_ENABLED', 'False').strip().lower() in ('true', '1')
+
 # ---------------------------------------------------------------------------
 # Apple In-App Purchase (StoreKit 2) Configuration
 # ---------------------------------------------------------------------------

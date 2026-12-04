@@ -27,6 +27,7 @@ export interface User {
   impersonation_enabled?: boolean;
   impersonated?: boolean;
   impersonator?: { id: number; name: string } | null;
+  test_login_codes_enabled?: boolean;
 }
 
 interface AuthContextType {

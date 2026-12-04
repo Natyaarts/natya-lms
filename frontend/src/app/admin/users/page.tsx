@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Plus, X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, Eye, LogIn } from "lucide-react";
+import { Search, Plus, X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, Eye, LogIn, KeyRound } from "lucide-react";
 import CountrySelect from "@/components/CountrySelect";
 import { joinPhone } from "@/lib/phone";
 import { useAuth } from "@/context/AuthContext";
@@ -70,6 +70,9 @@ export default function AdminUsers() {
   // "Log in as" is shown only to a superuser, and only when the internal-
   // testing switch is on (the backend tells us via /api/users/me/).
   const canImpersonate = !!(currentAdmin?.is_superuser && currentAdmin?.impersonation_enabled);
+  // "Get app login code" is shown under the same rule, for its own switch.
+  const canIssueLoginCode = !!(currentAdmin?.is_superuser && currentAdmin?.test_login_codes_enabled);
+  const [loginCodeInfo, setLoginCodeInfo] = useState<null | { name: string; login_id: string; code: string; expires_in_seconds: number }>(null);
 
   // Data State
   const [users, setUsers] = useState<any[]>([]);
@@ -238,6 +241,29 @@ export default function AdminUsers() {
     } catch (err) {
       console.error("Impersonation failed", err);
       alert("Could not start viewing as this student.");
+    }
+  };
+
+  // Internal testing: get a one-time OTP to sign into the MOBILE APP as this
+  // student, through the app's normal phone + OTP screen.
+  const handleIssueLoginCode = async (u: { id: number }, e: React.MouseEvent) => {
+    e.stopPropagation(); // don't also open the row's detail page
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/users/testing-login-code/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": getCsrfToken() },
+        body: JSON.stringify({ user_id: u.id }),
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setLoginCodeInfo({ name: data.name, login_id: data.login_id, code: data.code, expires_in_seconds: data.expires_in_seconds });
+      } else {
+        alert(data.error || "Could not create an app login code.");
+      }
+    } catch (err) {
+      console.error("Issuing app login code failed", err);
+      alert("Could not create an app login code.");
     }
   };
 
@@ -594,6 +620,15 @@ export default function AdminUsers() {
                             title="Log in as this student (internal testing)"
                           >
                             <LogIn className="w-4 h-4 text-amber-400" />
+                          </button>
+                        )}
+                        {canIssueLoginCode && activeTab === 'students' && (
+                          <button
+                            onClick={(e) => handleIssueLoginCode(user, e)}
+                            className="p-2 bg-sky-500/10 border border-sky-500/30 hover:border-sky-500/60 rounded-xl transition-colors inline-flex items-center justify-center"
+                            title="Get a one-time app login code for this student (internal testing)"
+                          >
+                            <KeyRound className="w-4 h-4 text-sky-400" />
                           </button>
                         )}
                         <button
@@ -1021,6 +1056,48 @@ export default function AdminUsers() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Internal-testing app login code */}
+      {loginCodeInfo && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onClick={() => setLoginCodeInfo(null)}>
+          <div className="w-full max-w-md rounded-2xl border border-sky-500/30 bg-zinc-900 p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-white">App login code</h3>
+                <p className="mt-1 text-sm text-zinc-400">
+                  For internal testing. Sign into the app as <span className="text-white">{loginCodeInfo.name}</span>.
+                </p>
+              </div>
+              <button onClick={() => setLoginCodeInfo(null)} className="p-1 text-zinc-400 hover:text-white" title="Close">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <ol className="mt-4 space-y-3 text-sm text-zinc-300">
+              <li>1. Open the app and choose phone login.</li>
+              <li>
+                2. Enter this mobile number:
+                <div className="mt-1 flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-black/40 px-3 py-2 font-mono text-base text-white">{loginCodeInfo.login_id}</code>
+                  <button onClick={() => navigator.clipboard?.writeText(loginCodeInfo.login_id)} className="rounded-lg border border-white/10 px-3 py-2 text-xs hover:border-white/30">Copy</button>
+                </div>
+              </li>
+              <li>
+                3. Enter this OTP:
+                <div className="mt-1 flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-black/40 px-3 py-2 font-mono text-2xl tracking-[0.3em] text-sky-300">{loginCodeInfo.code}</code>
+                  <button onClick={() => navigator.clipboard?.writeText(loginCodeInfo.code)} className="rounded-lg border border-white/10 px-3 py-2 text-xs hover:border-white/30">Copy</button>
+                </div>
+              </li>
+            </ol>
+            <p className="mt-4 text-xs text-amber-400/80">
+              Expires in about {Math.max(1, Math.round((loginCodeInfo.expires_in_seconds || 0) / 60))} minutes, and works once.
+            </p>
+            <button onClick={() => setLoginCodeInfo(null)} className="mt-5 w-full rounded-xl bg-sky-500/15 border border-sky-500/30 py-2.5 text-sm font-medium text-sky-200 hover:border-sky-500/60">
+              Done
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

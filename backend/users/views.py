@@ -592,6 +592,82 @@ class StopImpersonationView(APIView):
         return response
 
 
+class IssueTestLoginCodeView(APIView):
+    """
+    POST /api/users/testing-login-code/  (body: {"user_id": <id>})
+
+    Superuser-only, and only when settings.TEST_LOGIN_CODES_ENABLED is on.
+    Issues a fresh, random, single-use login OTP for the given non-admin,
+    active user and returns it to the requesting superuser, so an internal
+    tester can sign into the MOBILE APP as that user through the normal OTP
+    screen (the impersonation views above are web-cookie only and never reach
+    the app). The code is a standard CSPRNG OTP stored in OTPVerification with
+    the usual 5-minute expiry and attempt limits -- never predictable, never
+    derived from the phone number, never texted to the user. Refuses to target
+    any staff/superuser account or the caller's own. Every issue is written to
+    AdminAuditLog (never the code itself). Real users' OTP login is unchanged.
+    """
+    authentication_classes = [JWTCookieAuthentication, SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not getattr(settings, 'TEST_LOGIN_CODES_ENABLED', False):
+            return Response({"error": "App login codes are not enabled."}, status=status.HTTP_403_FORBIDDEN)
+        if not request.user.is_superuser:
+            return Response({"error": "Only a superuser can issue an app login code."}, status=status.HTTP_403_FORBIDDEN)
+
+        try:
+            target_id = int(request.data.get('user_id'))
+        except (TypeError, ValueError):
+            return Response({"error": "A user_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if target_id == request.user.id:
+            return Response({"error": "That is your own account."}, status=status.HTTP_400_BAD_REQUEST)
+
+        target = User.objects.filter(id=target_id, is_active=True).first()
+        if target is None:
+            return Response({"error": "No such active user."}, status=status.HTTP_404_NOT_FOUND)
+        if target.is_staff or target.is_superuser:
+            return Response({"error": "You can only issue a code for a non-admin account."}, status=status.HTTP_403_FORBIDDEN)
+
+        # Store the code under the SAME normalized identifier the app sends at
+        # verify time, so the tester enters the user's own number + this code.
+        login_id = _normalize_phone_identifier(target.phone_number or target.email or '')
+        if not login_id:
+            return Response(
+                {"error": "This account has no mobile number or email to log in with."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        otp = _generate_otp()
+        OTPVerification.objects.create(
+            identifier=login_id,
+            otp=otp,
+            purpose=OTPVerification.Purpose.LOGIN,
+        )
+
+        from .models import AdminAuditLog
+        AdminAuditLog.record(
+            actor=request.user, action='TEST_LOGIN_CODE_ISSUED', target_type='User', target_id=target.id,
+            description=f"{request.user.username} issued an app login code for {target.username} (internal testing).",
+            metadata={"target_id": target.id},
+        )
+        # Never log the code value.
+        logger.warning(
+            "Internal-testing app login code issued by superuser %s for user %s",
+            request.user.id, target.id,
+        )
+
+        return Response({
+            "message": "ok",
+            "user_id": target.id,
+            "name": _display_name(target),
+            "login_id": login_id,
+            "code": otp,
+            "expires_in_seconds": 300,
+        })
+
+
 class RequestAccountDeletionOTPView(APIView):
     """
     Stage 2D Step 2B: Initiates re-authentication for account deletion by dispatching
@@ -1595,6 +1671,9 @@ class CurrentUserView(APIView):
             "impersonation_enabled": bool(getattr(settings, 'IMPERSONATION_ENABLED', False)) and request.user.is_superuser,
             "impersonated": impersonator is not None,
             "impersonator": impersonator,
+            # Only a superuser is told the app-login-code feature is on, so the
+            # "Get app login code" control never surfaces for anyone else.
+            "test_login_codes_enabled": bool(getattr(settings, 'TEST_LOGIN_CODES_ENABLED', False)) and request.user.is_superuser,
         })
 
 
