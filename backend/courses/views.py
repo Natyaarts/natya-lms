@@ -1730,22 +1730,68 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                     att.duration_minutes = min(max(elapsed, 1), planned_duration)
                     att.save(update_fields=['duration_minutes'])
 
+    # The clean-up below runs inside a page request, so it stops starting new
+    # classes after this many seconds; the rest are finished on the next load.
+    auto_complete_time_budget_seconds = 3.0
+
     def _auto_complete_expired_classes(self):
+        """
+        Clean-up run before the list/today/upcoming/history pages load: marks
+        classes whose scheduled end has passed as COMPLETED, fills in their
+        attendance rows, and starts the Zoom attendance/recording follow-ups.
+
+        Because it runs inside a page request, it must never fail or stall that
+        page. Each class is handled on its own: an error in one class is logged
+        and skipped, never raised. No new class is started once the time budget
+        above is used up; whatever is left is picked up by the next page load.
+        """
+        import time
         from datetime import timedelta
         from django.utils import timezone
         now = timezone.now()
+        started = time.monotonic()
         expired_classes = list(
             LiveClass.objects.filter(
                 status__in=[LiveClass.ClassStatus.LIVE, LiveClass.ClassStatus.SCHEDULED],
                 scheduled_start__lt=now
-            ).select_related('batch', 'course', 'instructor')[:20]
+            ).select_related('batch', 'course', 'instructor').order_by('scheduled_start', 'id')[:20]
         )
         for lc in expired_classes:
+            if time.monotonic() - started > self.auto_complete_time_budget_seconds:
+                break
             end_time = lc.scheduled_start + timedelta(minutes=lc.duration_minutes or 60)
-            if now >= end_time:
-                lc.status = LiveClass.ClassStatus.COMPLETED
-                lc.save(update_fields=['status'])
-                self._auto_populate_attendance(lc)
+            if now < end_time:
+                continue
+
+            # 1) Flip the status with a direct update. It changes only the status,
+            #    so unrelated data on the class can't block it: LiveClass.save()
+            #    re-validates every field (full_clean), and a class whose teacher
+            #    no longer matched its batch, or whose substitute was no longer
+            #    eligible, made that save throw -- failing every live-class page.
+            #    Flips only if still LIVE/SCHEDULED; if another page load already
+            #    completed it, skip the follow-ups so they don't run twice.
+            try:
+                changed = LiveClass.objects.filter(
+                    pk=lc.pk,
+                    status__in=[LiveClass.ClassStatus.LIVE, LiveClass.ClassStatus.SCHEDULED],
+                ).update(status=LiveClass.ClassStatus.COMPLETED)
+            except Exception:
+                logger.exception(f"[AutoCompleteClass] Could not mark LiveClass #{lc.id} completed; will retry on a later page load.")
+                continue
+            if not changed:
+                continue
+            lc.status = LiveClass.ClassStatus.COMPLETED
+
+            # 2) Attendance rows, in one transaction: one commit instead of one
+            #    per student, and an error here is rolled back and skipped.
+            try:
+                with transaction.atomic():
+                    self._auto_populate_attendance(lc)
+            except Exception:
+                logger.exception(f"[AutoCompleteClass] Could not fill attendance for LiveClass #{lc.id}; it is filled when its attendance view is opened.")
+
+            # 3) Zoom follow-ups run in the background; starting them must not break the page either.
+            try:
                 if getattr(settings, 'ENABLE_ZOOM_ATTENDANCE_V2', False) and lc.meeting_provider == LiveClass.MeetingProvider.ZOOM and (lc.zoom_uuid or lc.zoom_meeting_id):
                     from courses.services.attendance_automation import automatic_reconciliation_allowed
                     # Classes before ZOOM_ATTENDANCE_AUTOMATION_START are never reconciled automatically.
@@ -1757,11 +1803,10 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                         except Exception as task_err:
                             logger.warning(f"[AutoCompleteClass] Could not schedule reconciliation for LiveClass #{lc.id}: {task_err}")
                 if lc.meeting_provider == LiveClass.MeetingProvider.ZOOM and not lc.recording_url:
-                    try:
-                        from courses.services.recording import ZoomRecordingService
-                        ZoomRecordingService.auto_sync_live_class_recording(lc.id)
-                    except Exception:
-                        pass
+                    from courses.services.recording import ZoomRecordingService
+                    ZoomRecordingService.auto_sync_live_class_recording(lc.id)
+            except Exception:
+                logger.exception(f"[AutoCompleteClass] Could not start Zoom follow-ups for LiveClass #{lc.id}.")
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -1771,7 +1816,11 @@ class LiveClassViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         if self.action in ('list', 'today', 'upcoming', 'history'):
-            self._auto_complete_expired_classes()
+            try:
+                self._auto_complete_expired_classes()
+            except Exception:
+                # Clean-up only: the page must still load.
+                logger.exception("[AutoCompleteClass] Clean-up failed; serving the list without it.")
         user = self.request.user
         if not user or not user.is_authenticated:
             return LiveClass.objects.none()
