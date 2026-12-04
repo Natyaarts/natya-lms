@@ -443,6 +443,15 @@ class CourseViewSet(viewsets.ModelViewSet):
         for s in students_list:
             s["batch_ids"].sort()
 
+        # Admins: each student's temporary pause for this course (the "Access"
+        # switch on the course page), in one query. Teachers don't get the
+        # pause details -- pausing is admin-only and the reason is admin-only.
+        if is_admin:
+            from courses.services.course_pause import active_pauses_by_student, admin_pause_state
+            pauses = active_pauses_by_student(course.id, students_by_id.keys())
+            for s in students_list:
+                s.update(admin_pause_state(pauses.get(s["id"])))
+
         course_batches = [
             {
                 "id": b.id,

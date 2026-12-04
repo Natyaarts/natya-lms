@@ -232,3 +232,52 @@ class CourseAccessPauseTests(APITestCase):
         self._set(False)
         recipients = LiveClassNotificationService._get_assigned_students(self.live_class)
         self.assertCountEqual([u.id for u in recipients], [self.student.id, self.other.id])
+
+    # ---- course page: Assigned Students cards ----
+    def _course_students(self, user):
+        resp = self._as(user).get(f"/api/courses/{self.live.id}/students/")
+        self.assertEqual(resp.status_code, 200, resp.content[:200])
+        return {s["id"]: s for s in resp.data["students"]}
+
+    def test_course_page_students_show_each_students_pause_for_admins(self):
+        rows = self._course_students(self.admin)
+        self.assertFalse(rows[self.student.id]["access_paused"])
+        self.assertFalse(rows[self.other.id]["access_paused"])
+
+        self._set(True, reason="Fees pending")
+        rows = self._course_students(self.admin)
+        self.assertTrue(rows[self.student.id]["access_paused"])
+        self.assertEqual(rows[self.student.id]["pause_reason"], "Fees pending")
+        self.assertEqual(rows[self.student.id]["paused_by_name"], "pause_admin")
+        self.assertIsNotNone(rows[self.student.id]["paused_at"])
+        self.assertFalse(rows[self.other.id]["access_paused"])
+
+        # A pause for another course doesn't show on this course's page.
+        self._set(False)
+        self._set(True, course=self.recorded)
+        self.assertFalse(self._course_students(self.admin)[self.student.id]["access_paused"])
+
+    def test_course_page_students_hide_pause_details_from_teachers(self):
+        self._set(True, reason="Fees pending")
+        rows = self._course_students(self.teacher)
+        self.assertIn(self.student.id, rows)
+        for key in ("access_paused", "pause_reason", "paused_by_name", "paused_at"):
+            self.assertNotIn(key, rows[self.student.id])
+
+    def test_course_page_students_pause_lookup_is_one_query(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self._set(True)
+        self.client.force_authenticate(self.admin)
+        url = f"/api/courses/{self.live.id}/students/"
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(url)
+        for i in range(6):
+            extra = _user(5100 + i, f"pause_extra_{i}")
+            Enrollment.objects.create(user=extra, course=self.live)
+            CourseAccessPause.objects.create(student=extra, course=self.live, paused_by=self.admin)
+        with CaptureQueriesContext(connection) as after:
+            resp = self.client.get(url)
+        self.assertEqual(resp.data["count"], 8)
+        self.assertEqual(len(before.captured_queries), len(after.captured_queries))

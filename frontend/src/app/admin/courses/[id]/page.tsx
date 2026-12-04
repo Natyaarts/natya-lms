@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
+import CourseAccessSwitch, { type CourseAccessState } from "@/components/admin/CourseAccessSwitch";
 import CourseInstructorBox, { type CandidatesStatus, type CourseInstructorRow, type InstructorGroup, type StaffCandidate } from "@/components/admin/CourseInstructorBox";
 import { 
   ChevronUp, 
@@ -1119,7 +1120,11 @@ export default function CourseManager() {
             ) : (
               <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                 {assignedStudents.map((st: any) => (
-                  <div key={st.id} className="bg-zinc-950 border border-white/5 rounded-xl px-4 py-3">
+                  <div
+                    key={st.id}
+                    data-testid={`assigned-student-${st.id}`}
+                    className={`bg-zinc-950 border rounded-xl px-4 py-3 ${st.access_paused ? "border-amber-500/40" : "border-white/5"}`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <Link
                         href={`/admin/users/${st.id}`}
@@ -1147,6 +1152,24 @@ export default function CourseManager() {
                             {src === "LIVE_BATCH" ? "Live Batch" : "Enrolled"}
                           </span>
                         ))}
+                      </div>
+                    )}
+                    {isFullAdmin && (
+                      <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-white/5">
+                        <p className="text-[11px] text-zinc-500 min-w-0 truncate">
+                          {st.access_paused
+                            ? `Paused${st.paused_by_name ? ` by ${st.paused_by_name}` : ""}${st.paused_at ? ` on ${new Date(st.paused_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}` : ""}${st.pause_reason ? ` · ${st.pause_reason}` : ""}`
+                            : "Can use this course"}
+                        </p>
+                        <CourseAccessSwitch
+                          userId={st.id}
+                          courseId={Number(id)}
+                          courseTitle={course?.title ? `${st.name} · ${course.title}` : st.name}
+                          state={st as CourseAccessState}
+                          onChanged={(next) =>
+                            setAssignedStudents((prev) => prev.map((row) => (row.id === st.id ? { ...row, ...next } : row)))
+                          }
+                        />
                       </div>
                     )}
                   </div>

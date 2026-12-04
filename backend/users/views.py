@@ -959,17 +959,7 @@ from .permissions import IsSuperAdminOrAdmin
 
 from rest_framework.pagination import PageNumberPagination
 
-def _course_pause_state(pause):
-    """The admin course card's "Access" switch fields for an active CourseAccessPause (or None)."""
-    if pause is None:
-        return {"access_paused": False, "paused_at": None, "paused_by_name": "", "pause_reason": ""}
-    by = pause.paused_by
-    return {
-        "access_paused": True,
-        "paused_at": pause.paused_at,
-        "paused_by_name": ((by.get_full_name() or by.username) if by else ""),
-        "pause_reason": pause.reason or "",
-    }
+from courses.services.course_pause import admin_pause_state as _course_pause_state  # noqa: E402
 
 
 class AdminUserPagination(PageNumberPagination):

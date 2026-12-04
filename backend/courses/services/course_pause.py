@@ -49,6 +49,33 @@ def paused_student_ids(course_id):
     )
 
 
+def admin_pause_state(pause):
+    """The admin "Access" switch fields for an active CourseAccessPause (or None)."""
+    if pause is None:
+        return {"access_paused": False, "paused_at": None, "paused_by_name": "", "pause_reason": ""}
+    by = pause.paused_by
+    return {
+        "access_paused": True,
+        "paused_at": pause.paused_at,
+        "paused_by_name": ((by.get_full_name() or by.username) if by else ""),
+        "pause_reason": pause.reason or "",
+    }
+
+
+def active_pauses_by_student(course_id, student_ids):
+    """{student_id: active CourseAccessPause} for these students in one course (one query)."""
+    from courses.models import CourseAccessPause
+
+    if not course_id or not student_ids:
+        return {}
+    return {
+        p.student_id: p
+        for p in CourseAccessPause.objects.filter(
+            course_id=course_id, student_id__in=list(student_ids), resumed_at__isnull=True
+        ).select_related("paused_by")
+    }
+
+
 def live_class_course_id(live_class):
     """The course a live class belongs to (its own, or its batch's)."""
     if getattr(live_class, "course_id", None):
