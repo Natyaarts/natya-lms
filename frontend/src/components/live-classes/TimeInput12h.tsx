@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { Clock } from "lucide-react";
 
 /**
  * Class time picker with an explicit AM / PM choice, so nobody books 9 AM
@@ -33,8 +34,12 @@ export function formatTime12h(value: string): string {
   return p.period ? `${p.hour}:${p.minute} ${p.period}` : value;
 }
 
+// One box that matches the form's other inputs (same height, border and focus colour).
+const boxCls =
+  "flex items-center gap-1 w-full h-[38px] pl-3 pr-1 bg-zinc-950 border border-white/10 rounded-xl text-white text-sm focus-within:border-[#facc15] transition-colors";
 const selectCls =
-  "px-2 py-2 bg-zinc-950 border border-white/10 rounded-xl text-white text-sm focus:outline-none focus:border-[#facc15]";
+  "h-7 w-9 shrink-0 appearance-none bg-transparent text-center text-sm font-semibold tabular-nums text-white rounded-md cursor-pointer hover:bg-white/10 focus:outline-none focus-visible:bg-white/10 focus-visible:ring-1 focus-visible:ring-[#facc15] invalid:text-zinc-500";
+const two = (n: string) => n.padStart(2, "0");
 
 export default function TimeInput12h({
   value,
@@ -61,37 +66,40 @@ export default function TimeInput12h({
   const minutes = MINUTE_STEPS.includes(parts.minute) ? MINUTE_STEPS : [...MINUTE_STEPS, parts.minute].sort();
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className={boxCls}>
+      <Clock className="w-4 h-4 text-zinc-500 shrink-0 mr-1" aria-hidden />
       <select
         aria-label="Hour"
         required={required}
         value={parts.hour}
         onChange={(e) => update({ hour: e.target.value })}
-        className={`${selectCls} flex-1 min-w-0`}
+        className={selectCls}
       >
-        <option value="" disabled>
-          Hr
+        <option value="" disabled className="bg-zinc-900">
+          --
         </option>
         {HOURS.map((h) => (
-          <option key={h} value={h}>
-            {h}
+          <option key={h} value={h} className="bg-zinc-900">
+            {two(h)}
           </option>
         ))}
       </select>
-      <span className="text-zinc-400 font-bold">:</span>
+      <span className="text-zinc-500 font-bold" aria-hidden>
+        :
+      </span>
       <select
         aria-label="Minute"
         value={parts.minute}
         onChange={(e) => update({ minute: e.target.value })}
-        className={`${selectCls} flex-1 min-w-0`}
+        className={selectCls}
       >
         {minutes.map((m) => (
-          <option key={m} value={m}>
-            {m}
+          <option key={m} value={m} className="bg-zinc-900">
+            {two(m)}
           </option>
         ))}
       </select>
-      <div role="radiogroup" aria-label="AM or PM" className="flex shrink-0 rounded-xl border border-white/10 overflow-hidden">
+      <div role="radiogroup" aria-label="AM or PM" className="ml-auto flex shrink-0 gap-0.5 rounded-lg bg-white/[0.06] p-0.5">
         {(["AM", "PM"] as const).map((p) => (
           <label key={p} className="cursor-pointer">
             <input
@@ -103,7 +111,7 @@ export default function TimeInput12h({
               required={required}
               className="peer sr-only"
             />
-            <span className="block px-2.5 py-2 text-sm font-bold bg-zinc-950 text-zinc-400 hover:text-white peer-checked:bg-[#facc15] peer-checked:text-black peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-[#facc15]">
+            <span className="block px-2 py-1 rounded-md text-xs font-bold leading-4 text-zinc-400 hover:text-white peer-checked:bg-[#facc15] peer-checked:text-black peer-focus-visible:ring-1 peer-focus-visible:ring-[#facc15]">
               {p}
             </span>
           </label>
