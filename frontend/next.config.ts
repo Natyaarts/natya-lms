@@ -29,6 +29,11 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // The privacy policy lives at /privacy (opened by the mobile app); the common
+  // /privacy-policy address leads there too, for store listings and old links.
+  async redirects() {
+    return [{ source: '/privacy-policy', destination: '/privacy', permanent: true }];
+  },
 };
 
 // Production error tracking gap fix. withSentryConfig wraps the build to
