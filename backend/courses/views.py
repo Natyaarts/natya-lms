@@ -3281,6 +3281,93 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             "message": f"Auto-sync initiated for {count} completed class(es)."
         }, status=drf_status.HTTP_200_OK)
 
+    # ---- Manual recording upload (services/manual_recordings.py) ----
+    @action(detail=False, methods=['post'], url_path='recording-upload/start')
+    def recording_upload_start(self, request):
+        """Step 1: {batch | live_class, file_name, file_size} -> presigned S3 PUT link + token."""
+        from .services.manual_recordings import UploadError, start_upload
+        batch = live_class = None
+        try:
+            if request.data.get('live_class'):
+                live_class = LiveClass.objects.select_related('batch').filter(pk=int(request.data['live_class'])).first()
+                if live_class is None:
+                    return Response({'detail': 'That class no longer exists.'}, status=drf_status.HTTP_404_NOT_FOUND)
+            elif request.data.get('batch'):
+                batch = LiveBatch.objects.filter(pk=int(request.data['batch'])).first()
+                if batch is None:
+                    return Response({'detail': 'That batch no longer exists.'}, status=drf_status.HTTP_404_NOT_FOUND)
+        except (TypeError, ValueError):
+            return Response({'detail': 'Choose a batch.'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        try:
+            data = start_upload(
+                request.user, batch=batch, live_class=live_class,
+                file_name=str(request.data.get('file_name') or ''), file_size=request.data.get('file_size'),
+            )
+        except UploadError as exc:
+            return Response({'detail': exc.message}, status=exc.status)
+        return Response(data)
+
+    @action(detail=False, methods=['post'], url_path='recording-upload/finish')
+    def recording_upload_finish(self, request):
+        """
+        Step 2, after the browser's PUT: {upload_token, live_class?, scheduled_start?,
+        duration_minutes?, title?} -> the class the recording now belongs to.
+        """
+        from django.utils.dateparse import parse_datetime
+        from .services.manual_recordings import UploadError, finish_upload
+        start = None
+        raw_start = request.data.get('scheduled_start')
+        if raw_start:
+            start = parse_datetime(str(raw_start))
+            if start is None or timezone.is_naive(start):
+                return Response({'detail': 'Choose a valid date and time.'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        live_class_id = request.data.get('live_class') or None
+        try:
+            live_class_id = int(live_class_id) if live_class_id else None
+        except (TypeError, ValueError):
+            return Response({'detail': 'Choose a valid class.'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        try:
+            live_class = finish_upload(
+                request.user, request.data.get('upload_token'), live_class_id=live_class_id,
+                scheduled_start=start, duration_minutes=request.data.get('duration_minutes'),
+                title=str(request.data.get('title') or ''),
+            )
+        except UploadError as exc:
+            return Response({'detail': exc.message}, status=exc.status)
+        return Response(self.get_serializer(live_class).data, status=drf_status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['get'], url_path='recording-upload/classes')
+    def recording_upload_classes(self, request):
+        """The batch's classes between ?start= and ?end= (the chosen day), to attach a recording to."""
+        from django.utils.dateparse import parse_datetime
+        from .services.manual_recordings import can_upload_for_batch
+        try:
+            batch = LiveBatch.objects.filter(pk=int(request.query_params.get('batch') or 0)).first()
+        except (TypeError, ValueError):
+            batch = None
+        if batch is None:
+            return Response({'detail': 'Choose a batch.'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        if not can_upload_for_batch(request.user, batch):
+            return Response({'detail': "Only admins and this batch's teachers can upload its recordings."}, status=drf_status.HTTP_403_FORBIDDEN)
+        start = parse_datetime(request.query_params.get('start') or '')
+        end = parse_datetime(request.query_params.get('end') or '')
+        if not start or not end or timezone.is_naive(start) or timezone.is_naive(end) or end <= start:
+            return Response({'detail': 'Choose a date.'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        rows = (
+            LiveClass.objects.filter(batch=batch, scheduled_start__gte=start, scheduled_start__lt=end)
+            .exclude(status=LiveClass.ClassStatus.CANCELLED)
+            .order_by('scheduled_start')
+            .values('id', 'title', 'scheduled_start', 'duration_minutes', 'status', 'recording_url', 'is_recording_only')[:50]
+        )
+        return Response([
+            {
+                'id': r['id'], 'title': r['title'], 'scheduled_start': r['scheduled_start'],
+                'duration_minutes': r['duration_minutes'], 'status': r['status'],
+                'has_recording': bool(r['recording_url']), 'is_recording_only': r['is_recording_only'],
+            }
+            for r in rows
+        ])
+
     @action(detail=True, methods=['post'], url_path='upload-recording')
     def upload_recording(self, request, pk=None):
         live_class = self.get_object()

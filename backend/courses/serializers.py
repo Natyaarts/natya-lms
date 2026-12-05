@@ -706,13 +706,14 @@ class LiveClassSerializer(serializers.ModelSerializer):
             'cancellation_reason',
             'recording_url',
             'recording_uploaded_at',
+            'is_recording_only',
             'recurrence_rule',
             'min_attendance_percentage',
             'effective_min_attendance_percentage',
             'created_at',
             'updated_at'
         ]
-        read_only_fields = ['id', 'zoom_meeting_id', 'zoom_uuid', 'cancellation_reason', 'recording_uploaded_at', 'recurrence_rule', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'zoom_meeting_id', 'zoom_uuid', 'cancellation_reason', 'recording_uploaded_at', 'is_recording_only', 'recurrence_rule', 'created_at', 'updated_at']
         extra_kwargs = {
             'meeting_url': {'required': False, 'allow_blank': True},
             'host_url': {'required': False, 'allow_blank': True},

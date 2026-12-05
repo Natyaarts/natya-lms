@@ -30,6 +30,14 @@ const STUDENTS: Record<string, unknown[]> = {
   "33": [{ id: 4, student: 904, student_name: "Devi P", student_username: "devi", created_at: "2026-11-11T05:00:00Z" }],
 };
 
+const HISTORY = [
+  { ...lc(301, 21, "2026-12-01T12:30:00Z", "COMPLETED"), title: "No recording class", recording_url: "" },
+  {
+    ...lc(302, 21, "2026-11-30T12:30:00Z", "COMPLETED"), title: "Uploaded by hand", meeting_provider: "OTHER", meeting_url: "",
+    is_recording_only: true, recording_url: "https://bucket.s3.ap-south-1.amazonaws.com/recordings/manual/batch_21/x.mp4?sig=1",
+  },
+];
+
 describe("Admin Live Classes: Batches tab (course headings, independent batch rows)", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -51,6 +59,7 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
         // One upcoming class per batch in this data, so each is its batch's next.
         return json(UPCOMING.map((c) => ({ batch: c.batch, upcoming_count: 1, next: c })));
       }
+      if (path === "/api/courses/live-classes/history/") return json({ count: HISTORY.length, next: null, results: HISTORY });
       if (path === "/api/courses/live-classes/") {
         const rows = BY_BATCH[url.searchParams.get("batch") || ""] || [];
         return json({ count: rows.length, next: null, results: rows });
@@ -172,5 +181,24 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
       expect(fetchMock.mock.calls.some(([u, i]) => String(u).endsWith("/api/courses/live-batches/40/") && i?.method === "DELETE")).toBe(true),
     );
     expect(window.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("History: Upload recording for a batch and date, Upload video on a class without one", async () => {
+    render(<LiveClassesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /^history$/i }));
+    await screen.findAllByText("No recording class");
+    expect(screen.getAllByText("Recording only").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Uploaded/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /Upload recording/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Upload class recording" });
+    expect(within(dialog).getByLabelText("Search batches")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Upload video/ })[0]);
+    dialog = await screen.findByRole("dialog", { name: "Upload class recording" });
+    expect(within(dialog).getByText("No recording class")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Search batches")).not.toBeInTheDocument();
   });
 });

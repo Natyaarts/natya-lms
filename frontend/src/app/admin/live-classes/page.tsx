@@ -44,6 +44,7 @@ import TimeInput12h, { formatTime12h } from "@/components/live-classes/TimeInput
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
 import BatchManageModal, { type BatchTab } from "@/components/admin/BatchManageModal";
+import ManualRecordingUpload, { type RecordingClassTarget } from "@/components/admin/ManualRecordingUpload";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
@@ -1125,7 +1126,8 @@ export default function LiveClassesPage() {
   const [recordingTarget, setRecordingTarget] = useState<any>(null);
   const [recordingUrl, setRecordingUrl] = useState("");
   const [watchTarget, setWatchTarget] = useState<any>(null);
-  const [uploadingFile, setUploadingFile] = useState(false);
+  // "Upload recording" box: { target: null } = choose batch & date; { target: class } = for that class.
+  const [recordingUpload, setRecordingUpload] = useState<{ target: RecordingClassTarget | null } | null>(null);
 
   const handleSyncZoomRecording = async (lc: any) => {
     setBusyId(lc.id);
@@ -1144,31 +1146,6 @@ export default function LiveClassesPage() {
       alert(e?.message || "Error connecting to Zoom sync service. Please ensure the meeting has ended in Zoom.");
     } finally {
       setBusyId(null);
-    }
-  };
-
-  const handleFileUpload = async (file: File) => {
-    if (!recordingTarget) return;
-    setUploadingFile(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await authedFetch(`/api/courses/live-classes/${recordingTarget.id}/upload-recording/`, {
-        method: "POST",
-        body: formData,
-      });
-      if (res.ok) {
-        setBanner("✓ Recording uploaded to AWS S3 successfully!");
-        setRecordingTarget(null);
-        fetchClasses();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        alert(err.error || "Failed to upload recording file.");
-      }
-    } catch (e) {
-      alert("Error uploading file to S3.");
-    } finally {
-      setUploadingFile(false);
     }
   };
 
@@ -1324,7 +1301,9 @@ export default function LiveClassesPage() {
                             {lc.status === "LIVE" && <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />}
                             {lc.status}
                           </span>
-                          {(lc.status === "COMPLETED" || (lc.attendance_total_count && lc.attendance_total_count > 0)) && (
+                          {lc.is_recording_only ? (
+                            <span className="text-[10px] text-zinc-400">Recording only</span>
+                          ) : (lc.status === "COMPLETED" || (lc.attendance_total_count && lc.attendance_total_count > 0)) && (
                             <div className="flex flex-col items-center">
                               <button
                                 type="button"
@@ -1411,11 +1390,11 @@ export default function LiveClassesPage() {
                                   )}
                                   <button
                                     type="button"
-                                    onClick={() => { setRecordingTarget(lc); setRecordingUrl(""); }}
-                                    className="p-2 rounded-lg bg-zinc-900 border border-white/10 hover:border-white/20 text-zinc-400 hover:text-white text-xs transition-colors"
-                                    title="Upload MP4 recording directly to AWS S3"
+                                    onClick={() => setRecordingUpload({ target: lc })}
+                                    className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-white/10 hover:border-[#facc15]/40 text-zinc-300 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                                    title="Upload this class's recording video (when the Zoom recording is missing)"
                                   >
-                                    <Upload className="w-3.5 h-3.5" />
+                                    <Upload className="w-3.5 h-3.5 text-[#facc15]" /> Upload video
                                   </button>
                                 </>
                               )}
@@ -1683,7 +1662,8 @@ export default function LiveClassesPage() {
       </div>
 
       {tab === "history" && (
-        <div className="flex gap-1.5 p-1 bg-[#0e0e12] border border-white/10 rounded-xl w-max mb-4" role="tablist" aria-label="History source">
+        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+        <div className="flex gap-1.5 p-1 bg-[#0e0e12] border border-white/10 rounded-xl w-max" role="tablist" aria-label="History source">
           {([["live", "Live class history"], ["historical", "Historical recordings"]] as const).map(([key, label]) => (
             <button
               key={key}
@@ -1695,6 +1675,15 @@ export default function LiveClassesPage() {
               {label}
             </button>
           ))}
+        </div>
+          <button
+            type="button"
+            onClick={() => setRecordingUpload({ target: null })}
+            className="px-3.5 py-2 rounded-xl bg-[#facc15] hover:bg-yellow-400 text-black text-xs font-bold flex items-center gap-1.5 shadow-sm"
+            title="Upload a class video when its Zoom recording is missing"
+          >
+            <Upload className="w-3.5 h-3.5" /> Upload recording
+          </button>
         </div>
       )}
 
@@ -2171,7 +2160,7 @@ export default function LiveClassesPage() {
                           <span className="text-zinc-600">·</span>
                           <Clock className="w-3 h-3" /> {lc.duration_minutes} min {lc.conducted_minutes != null && <span className="text-emerald-400" title="Actual Zoom meeting time">(Zoom {lc.conducted_minutes} min)</span>}
                           <span className="text-zinc-600">·</span>
-                          {lc.meeting_provider === "ZOOM" ? "Zoom" : (PROVIDER_LABEL[lc.meeting_provider] || lc.meeting_provider)}
+                          {lc.is_recording_only ? "Uploaded recording" : lc.meeting_provider === "ZOOM" ? "Zoom" : (PROVIDER_LABEL[lc.meeting_provider] || lc.meeting_provider)}
                         </p>
                       </div>
                       <div className="shrink-0">{renderClassStatus(lc)}</div>
@@ -2229,7 +2218,7 @@ export default function LiveClassesPage() {
                         <div className="2xl:hidden text-[11px] text-zinc-500 mt-1 flex items-center gap-1">
                           <Clock className="w-3 h-3" /> {lc.duration_minutes} min {lc.conducted_minutes != null && <span className="text-emerald-400" title="Actual Zoom meeting time">(Zoom {lc.conducted_minutes} min)</span>}
                           <span className="text-zinc-600">·</span>
-                          {lc.meeting_provider === "ZOOM" ? "Zoom" : (PROVIDER_LABEL[lc.meeting_provider] || lc.meeting_provider)}
+                          {lc.is_recording_only ? "Uploaded recording" : lc.meeting_provider === "ZOOM" ? "Zoom" : (PROVIDER_LABEL[lc.meeting_provider] || lc.meeting_provider)}
                         </div>
                       </td>
 
@@ -2245,7 +2234,11 @@ export default function LiveClassesPage() {
 
                       {/* Provider */}
                       <td className="p-4 whitespace-nowrap hidden 2xl:table-cell">
-                        {lc.meeting_provider === "ZOOM" ? (
+                        {lc.is_recording_only ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#facc15]/10 border border-[#facc15]/20 text-[#facc15] text-xs font-medium" title="Recording uploaded by hand; no live session">
+                            <Upload className="w-3 h-3" /> Uploaded
+                          </span>
+                        ) : lc.meeting_provider === "ZOOM" ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-medium">
                             <Video className="w-3 h-3" /> Zoom
                           </span>
@@ -3126,34 +3119,42 @@ export default function LiveClassesPage() {
         )}
       </AnimatePresence>
 
+      {recordingUpload && (
+        <ManualRecordingUpload
+          fetcher={authedFetch}
+          target={recordingUpload.target}
+          onClose={() => setRecordingUpload(null)}
+          onUploaded={(message) => {
+            setBanner(`✓ ${message}`);
+            fetchClasses();
+          }}
+        />
+      )}
+
       {/* ---------------- Recording Modal ---------------- */}
       <AnimatePresence>
         {recordingTarget && (
           <Modal title={`Manage Recording -- ${recordingTarget.title}`} onClose={() => setRecordingTarget(null)} wide>
             <div className="space-y-5">
-              {/* Option 1: File Upload to S3 */}
-              <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <Upload className="w-4 h-4 text-[#facc15]" /> Upload MP4 Video Directly to AWS S3
-                  </span>
-                  <span className="text-[10px] text-zinc-400 font-mono">Max 2.5 GB</span>
-                </div>
-                <input
-                  type="file"
-                  accept="video/mp4,video/*"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleFileUpload(file);
-                  }}
-                  disabled={uploadingFile}
-                  className="block w-full text-xs text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#facc15] file:text-black hover:file:bg-yellow-400 cursor-pointer disabled:opacity-50"
-                />
-                {uploadingFile && (
-                  <p className="text-xs text-[#facc15] animate-pulse flex items-center gap-1.5 font-medium">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Uploading recording directly to AWS S3 bucket... Please do not close this window.
+              {/* Option 1: upload a video file (straight to S3, up to 5 GB) */}
+              <div className="p-4 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Upload className="w-4 h-4 text-[#facc15]" /> Upload a video file
                   </p>
-                )}
+                  <p className="text-[11px] text-zinc-400 mt-0.5">MP4, MOV, M4V or WebM up to 5 GB. Replaces the current recording.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lc = recordingTarget;
+                    setRecordingTarget(null);
+                    setRecordingUpload({ target: lc });
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#facc15] hover:bg-yellow-400 text-black text-xs font-bold flex items-center gap-1.5 shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" /> Choose video
+                </button>
               </div>
 
               {/* Option 2: Sync from Zoom Cloud */}
@@ -3166,7 +3167,7 @@ export default function LiveClassesPage() {
                     <p className="text-[11px] text-zinc-400 mt-0.5">Download the cloud recording from Zoom & automatically save it to AWS S3</p>
                   </div>
                   <button
-                    disabled={busyId === recordingTarget.id || uploadingFile}
+                    disabled={busyId === recordingTarget.id}
                     onClick={() => handleSyncZoomRecording(recordingTarget)}
                     className="px-3 py-1.5 rounded-lg bg-[#facc15] hover:bg-yellow-400 text-black text-xs font-bold disabled:opacity-50 flex items-center gap-1.5 shrink-0 transition-colors shadow-sm"
                   >
@@ -3191,7 +3192,7 @@ export default function LiveClassesPage() {
                 <button onClick={() => setRecordingTarget(null)} className={btnGhost}>Cancel</button>
                 <button
                   onClick={submitRecording}
-                  disabled={!recordingUrl || busyId === recordingTarget.id || uploadingFile}
+                  disabled={!recordingUrl || busyId === recordingTarget.id}
                   className={btnPrimary}
                 >
                   Save URL

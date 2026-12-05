@@ -448,6 +448,11 @@ class LiveClass(models.Model):
     cancellation_reason = models.TextField(blank=True)
     recording_url = models.URLField(max_length=1000, blank=True)
     recording_uploaded_at = models.DateTimeField(null=True, blank=True)
+    is_recording_only = models.BooleanField(
+        default=False,
+        help_text="Added only to hold a manually uploaded recording for its batch and date "
+                  "(no live session was scheduled in the system), so it has no meeting link.",
+    )
     zoom_meeting_id = models.CharField(
         max_length=64,
         blank=True,
@@ -573,7 +578,7 @@ class LiveClass(models.Model):
 
     def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True):
         exclude = list(exclude) if exclude is not None else []
-        if self.meeting_provider == self.MeetingProvider.ZOOM and not self.meeting_url:
+        if (self.meeting_provider == self.MeetingProvider.ZOOM or self.is_recording_only) and not self.meeting_url:
             if 'meeting_url' not in exclude:
                 exclude.append('meeting_url')
         return super().full_clean(exclude=exclude, validate_unique=validate_unique, validate_constraints=validate_constraints)

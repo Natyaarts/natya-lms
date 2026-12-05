@@ -114,6 +114,7 @@ export default function StudentLiveClassesPage() {
         setClasses(list);
         if (tab === "completed") {
           list.forEach(async (lc: any) => {
+            if (lc.is_recording_only) return; // an uploaded recording, not a live session: no attendance
             try {
               const aRes = await authedFetch(`/api/courses/live-classes/${lc.id}/attendance/`);
               if (aRes.ok) {
