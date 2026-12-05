@@ -3138,6 +3138,36 @@ class LiveClassViewSet(viewsets.ModelViewSet):
 
         return Response(self.get_serializer(live_class).data)
 
+    @action(detail=True, methods=['get'], url_path='recording-access')
+    def recording_access(self, request, pk=None):
+        """Student-only: a playback URL for this class's recording, or 403.
+
+        Recording permission is checked on its own (batch membership, course not
+        paused, recording exists; courses.services.live_recording_access), not
+        through the live-class queryset. Teachers/admins keep using recording_url.
+        """
+        from .services.live_recording_access import (
+            NO_RECORDING_ACCESS_CODE, NO_RECORDING_ACCESS_MESSAGE, PLAYBACK_URL_EXPIRES_IN,
+            is_recording_manager, recording_playback_url, student_can_play_recording,
+        )
+        denied = Response(
+            {"detail": NO_RECORDING_ACCESS_MESSAGE, "code": NO_RECORDING_ACCESS_CODE},
+            status=drf_status.HTTP_403_FORBIDDEN,
+        )
+        user = request.user
+        if is_recording_manager(user):
+            return Response(
+                {"detail": "This endpoint is for students. Teachers and admins use the class's recording link."},
+                status=drf_status.HTTP_403_FORBIDDEN,
+            )
+        # Same 403 for a missing class and a refused one, so class ids reveal nothing.
+        live_class = LiveClass.objects.select_related('batch').filter(pk=pk).first() if str(pk).isdigit() else None
+        if live_class is None or not student_can_play_recording(user, live_class):
+            return denied
+        response = Response({"url": recording_playback_url(live_class), "expires_in": PLAYBACK_URL_EXPIRES_IN})
+        response['Cache-Control'] = 'no-store'
+        return response
+
     @action(detail=False, methods=['get'])
     def upcoming(self, request):
         now = timezone.now()

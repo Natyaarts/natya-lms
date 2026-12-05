@@ -9,6 +9,7 @@ import MonthCalendar from "@/components/live-classes/MonthCalendar";
 import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
+import { hasRecording, recordingAccessErrorMessage, recordingAccessPath } from "@/lib/liveRecordingAccess";
 
 // Phase 2: student-facing live classes -- upcoming/today/completed/
 // cancelled, a join button, and per-session attendance/recording access.
@@ -45,6 +46,7 @@ export default function StudentLiveClassesPage() {
   const [watchTarget, setWatchTarget] = useState<any>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isTeacher, setIsTeacher] = useState(false);
+  const [recordingLoadingId, setRecordingLoadingId] = useState<number | null>(null);
   const activeHeartbeats = useRef<Record<number, NodeJS.Timeout>>({});
 
   const [reportTarget, setReportTarget] = useState<any>(null);
@@ -76,6 +78,30 @@ export default function StudentLiveClassesPage() {
 
   const authedFetch = (path: string, init?: RequestInit) =>
     fetch(`${API}${path}`, { credentials: "include", ...init });
+
+  // While the server still sends recording_url (HIDE_STUDENT_RECORDING_URLS off),
+  // everyone plays it exactly as before. When the link is hidden from students, the
+  // server checks recording permission separately and returns a short-lived link.
+  const openRecording = async (lc: { id: number; recording_url?: string | null } & Record<string, unknown>) => {
+    if (lc.recording_url) {
+      setWatchTarget(lc);
+      return;
+    }
+    setRecordingLoadingId(lc.id);
+    try {
+      const res = await authedFetch(recordingAccessPath(lc.id));
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.url) {
+        setWatchTarget({ ...lc, recording_url: data.url });
+        return;
+      }
+      alert(recordingAccessErrorMessage(res.status));
+    } catch {
+      alert(recordingAccessErrorMessage(0));
+    } finally {
+      setRecordingLoadingId(null);
+    }
+  };
 
   const fetchClasses = async () => {
     setLoading(true);
@@ -336,7 +362,7 @@ export default function StudentLiveClassesPage() {
                         )}
                       </div>
                     )}
-                    {lc.recording_url && (
+                    {hasRecording(lc) && (
                       <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                         <Film className="w-3 h-3" /> Recording Available
                       </span>
@@ -386,13 +412,19 @@ export default function StudentLiveClassesPage() {
                       <FileText className="w-4 h-4" /> View Notes & Feedback
                     </button>
                   )}
-                  {lc.status === "COMPLETED" && lc.recording_url && (
+                  {lc.status === "COMPLETED" && hasRecording(lc) && (
                     <button
                       type="button"
-                      onClick={() => setWatchTarget(lc)}
-                      className="px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 bg-emerald-500 text-black hover:bg-emerald-400 transition-colors shadow-sm"
+                      onClick={() => openRecording(lc)}
+                      disabled={recordingLoadingId === lc.id}
+                      className="px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 bg-emerald-500 text-black hover:bg-emerald-400 transition-colors shadow-sm disabled:opacity-60"
                     >
-                      <Play className="w-4 h-4 fill-current" /> Watch Recording
+                      {recordingLoadingId === lc.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current" />
+                      )}{" "}
+                      Watch Recording
                     </button>
                   )}
                 </div>

@@ -1042,6 +1042,12 @@ ZOOM_CLIENT_SECRET = os.environ.get('ZOOM_CLIENT_SECRET', '').strip()
 ZOOM_WEBHOOK_SECRET_TOKEN = os.environ.get('ZOOM_WEBHOOK_SECRET_TOKEN', '').strip()
 ENABLE_ZOOM_ATTENDANCE_V2 = os.environ.get('ENABLE_ZOOM_ATTENDANCE_V2', 'False').strip().lower() in ('true', '1', 'yes')
 
+# Live-class recordings: when on, students no longer receive recording_url in
+# live-class responses (only has_recording) and must use the recording-access
+# endpoint, which checks recording permission on its own. Off by default: the
+# published Android app still plays recording_url directly.
+HIDE_STUDENT_RECORDING_URLS = os.environ.get('HIDE_STUDENT_RECORDING_URLS', 'False').strip().lower() in ('true', '1', 'yes')
+
 # Zoom attendance: accounts never counted as students and never sent to the
 # unmatched-participant review queue. Comma-separated; the user-ID default is
 # the protected personal/test accounts.

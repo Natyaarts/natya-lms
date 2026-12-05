@@ -1041,6 +1041,16 @@ class LiveClassSerializer(serializers.ModelSerializer):
         else:
             ret['report'] = None
 
+        # Students: recording permission is checked separately (live-class
+        # recording-access endpoint). With HIDE_STUDENT_RECORDING_URLS on they
+        # only learn whether a recording exists; staff/teachers/mentors unchanged.
+        from courses.services.live_recording_access import hide_student_recording_urls, is_recording_manager
+        ret['has_recording'] = bool((instance.recording_url or '').strip())
+        viewer = getattr(request, 'user', None) if request else None
+        if hide_student_recording_urls() and not is_recording_manager(viewer):
+            ret['recording_url'] = None
+            return ret
+
         rec_url = ret.get('recording_url')
         if rec_url and 'amazonaws.com' in rec_url and '?' not in rec_url:
             try:
