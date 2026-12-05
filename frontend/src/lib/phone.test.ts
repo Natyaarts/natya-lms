@@ -15,6 +15,13 @@ describe("country list", () => {
     expect(splitPhone("+26771234567")).toEqual({ code: "+267", national: "71234567" });
   });
 
+  it("includes Malta (+356)", () => {
+    expect(COUNTRIES).toContainEqual({ name: "Malta", iso: "MT", code: "+356" });
+    expect(joinPhone("+356", "7744 4793")).toBe("+35677444793");
+    expect(joinPhone("+356", "35677444793")).toBe("+35677444793");
+    expect(splitPhone("+35677444793")).toEqual({ code: "+356", national: "77444793" });
+  });
+
   it("has unique ISO codes", () => {
     const isos = COUNTRIES.map((c) => c.iso);
     expect(new Set(isos).size).toBe(isos.length);

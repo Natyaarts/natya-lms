@@ -41,6 +41,7 @@ export const COUNTRIES: Country[] = [
   { name: 'Kuwait', iso2: 'KW', dialCode: '+965' },
   { name: 'Malaysia', iso2: 'MY', dialCode: '+60' },
   { name: 'Maldives', iso2: 'MV', dialCode: '+960' },
+  { name: 'Malta', iso2: 'MT', dialCode: '+356' },
   { name: 'Mauritius', iso2: 'MU', dialCode: '+230' },
   { name: 'Mexico', iso2: 'MX', dialCode: '+52' },
   { name: 'Myanmar', iso2: 'MM', dialCode: '+95' },

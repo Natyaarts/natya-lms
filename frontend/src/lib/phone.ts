@@ -42,6 +42,7 @@ export const COUNTRIES: DialCountry[] = [
   { name: "Kuwait", iso: "KW", code: "+965" },
   { name: "Malaysia", iso: "MY", code: "+60" },
   { name: "Maldives", iso: "MV", code: "+960" },
+  { name: "Malta", iso: "MT", code: "+356" },
   { name: "Mauritius", iso: "MU", code: "+230" },
   { name: "Mexico", iso: "MX", code: "+52" },
   { name: "Myanmar", iso: "MM", code: "+95" },
