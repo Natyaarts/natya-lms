@@ -10,6 +10,18 @@ from courses.services.ai_translator import generate_dubbed_audio
 
 logger = logging.getLogger(__name__)
 
+def recording_started_at(object_data):
+    """When a Zoom recording started: the meeting's start_time, else the earliest
+    file recording_start. None when the payload has neither."""
+    from courses.services.zoom_attendance import event_time
+    at = event_time((object_data or {}).get('start_time'))
+    if at is not None:
+        return at
+    starts = [event_time(f.get('recording_start')) for f in (object_data or {}).get('recording_files') or []]
+    starts = [t for t in starts if t is not None]
+    return min(starts) if starts else None
+
+
 @shared_task(
     bind=True,
     max_retries=5,
@@ -280,8 +292,17 @@ def process_zoom_recording_completed(self, webhook_event_id):
         download_token = payload.get('download_token') or payload.get('payload', {}).get('download_token')
         recording_files = object_data.get('recording_files', [])
 
-        # Match LiveClass
-        live_class = webhook_event.live_class
+        # Match LiveClass. A series re-uses one meeting ID, so match by the time the
+        # recording started: without it the latest scheduled occurrence (possibly a
+        # future class) would get this recording and be marked COMPLETED.
+        recorded_at = recording_started_at(object_data)
+        live_class = None
+        if recorded_at is not None:
+            live_class = ZoomRecordingService.find_live_class_for_zoom_meeting(
+                meeting_id, meeting_uuid, at=recorded_at
+            )
+        if not live_class:
+            live_class = webhook_event.live_class
         if not live_class:
             live_class = ZoomRecordingService.find_live_class_for_zoom_meeting(meeting_id, meeting_uuid)
 

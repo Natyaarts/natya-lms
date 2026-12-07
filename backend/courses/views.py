@@ -4963,11 +4963,12 @@ class ZoomWebhookView(APIView):
         else:
             event_id = f"zoom:{event}:{meeting_uuid or meeting_id}:{event_ts}"
 
-        # Find matching LiveClass if present. Meeting and participant events
-        # carry a time, so a meeting ID shared by several classes resolves to
-        # the occurrence the event belongs to (not the latest scheduled one).
+        # Find matching LiveClass if present. Meeting, participant and recording
+        # events carry a time, so a meeting ID shared by several classes (a series)
+        # resolves to the occurrence the event belongs to -- never the latest
+        # scheduled one, which may be next week's class.
         event_at = None
-        if str(event).startswith('meeting.'):
+        if str(event).startswith(('meeting.', 'recording.')):
             from courses.services.zoom_attendance import event_time
             event_at = event_time(
                 participant_data.get('join_time') or participant_data.get('leave_time')
