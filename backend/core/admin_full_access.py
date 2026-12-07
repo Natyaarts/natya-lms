@@ -99,7 +99,10 @@ def apply():
         admin.site.register(LogEntry, LogEntryReadOnlyAdmin)
         LogEntry._meta.verbose_name_plural = "Admin actions log"
 
-    for model in _project_models():
+    # Third-party tables worth managing that their own apps leave out of admin.
+    extra = [m for m in (apps.get_model(*label.split(".")) for label in ("account.EmailConfirmation",)
+                         if apps.is_installed("allauth.account"))]
+    for model in list(_project_models()) + extra:
         label = model._meta.label
         if label in HIDDEN or model._meta.abstract or model._meta.proxy and admin.site.is_registered(model):
             continue
