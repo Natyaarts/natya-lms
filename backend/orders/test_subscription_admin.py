@@ -153,18 +153,17 @@ class SubscriptionAdminTests(TestCase):
         response = self.client.get(reverse('admin:orders_subscription_changelist'))
         self.assertContains(response, "subadmin_student")
 
-    # Read-only protections.
-    def test_add_permission_disabled(self):
+    # 2026-12-07: the super admin manages everything in Django admin
+    # (core/admin_full_access.py); these pages are no longer read-only for
+    # superusers. Every change is recorded in Django's admin LogEntry.
+    def test_superuser_can_open_add_form(self):
         response = self.client.get(reverse('admin:orders_subscription_add'))
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 200)
 
-    def test_status_field_is_readonly_on_change_form(self):
+    def test_status_field_is_editable_for_superuser(self):
         response = self.client.get(reverse('admin:orders_subscription_change', args=[self.subscription.pk]))
         self.assertEqual(response.status_code, 200)
-        # A readonly field is rendered as plain text, never as an <select>
-        # or <input> the admin form would submit -- confirm no editable
-        # status widget is present.
-        self.assertNotContains(response, 'name="status"')
+        self.assertContains(response, 'name="status"')
 
     def test_submitting_a_status_change_has_no_effect(self):
         url = reverse('admin:orders_subscription_change', args=[self.subscription.pk])
@@ -178,9 +177,9 @@ class SubscriptionAdminTests(TestCase):
         self.subscription.refresh_from_db()
         self.assertEqual(self.subscription.status, Subscription.Status.ACTIVE)
 
-    def test_cancel_at_period_end_is_readonly(self):
+    def test_cancel_at_period_end_is_editable_for_superuser(self):
         response = self.client.get(reverse('admin:orders_subscription_change', args=[self.subscription.pk]))
-        self.assertNotContains(response, 'name="cancel_at_period_end"')
+        self.assertContains(response, 'name="cancel_at_period_end"')
 
 
 class SubscriptionPaymentAdminTests(TestCase):
@@ -223,18 +222,24 @@ class SubscriptionPaymentAdminTests(TestCase):
         response = self.client.get(reverse('admin:orders_subscriptionpayment_change', args=[self.payment.pk]))
         self.assertContains(response, "pay_admin_test_1")
 
-    def test_add_permission_disabled(self):
+    def test_superuser_can_open_add_form(self):
         response = self.client.get(reverse('admin:orders_subscriptionpayment_add'))
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 200)
 
-    def test_delete_permission_disabled(self):
+    def test_superuser_can_open_delete_page(self):
+        response = self.client.get(reverse('admin:orders_subscriptionpayment_delete', args=[self.payment.pk]))
+        self.assertEqual(response.status_code, 200)
+
+    def test_non_superuser_admin_still_cannot_delete(self):
+        staff = User.objects.create_user(username="payadmin_staff", password="password123", is_staff=True)
+        self.client.force_login(staff)
         response = self.client.get(reverse('admin:orders_subscriptionpayment_delete', args=[self.payment.pk]))
         self.assertEqual(response.status_code, 403)
 
-    def test_amount_and_status_fields_are_readonly(self):
+    def test_amount_and_status_fields_are_editable_for_superuser(self):
         response = self.client.get(reverse('admin:orders_subscriptionpayment_change', args=[self.payment.pk]))
-        self.assertNotContains(response, 'name="amount"')
-        self.assertNotContains(response, 'name="status"')
+        self.assertContains(response, 'name="amount"')
+        self.assertContains(response, 'name="status"')
 
     def test_submitting_an_amount_change_has_no_effect(self):
         url = reverse('admin:orders_subscriptionpayment_change', args=[self.payment.pk])

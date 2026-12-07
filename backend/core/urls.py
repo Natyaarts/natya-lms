@@ -1,4 +1,5 @@
 from django.contrib import admin
+import core.admin_full_access  # noqa: F401  (after every app's admin.py: full Django admin for superusers)
 from django.urls import path, re_path, include
 from django.http import HttpResponse, JsonResponse
 
