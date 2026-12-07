@@ -1002,6 +1002,33 @@ export default function LiveClassesPage() {
     }
   };
 
+  const deleteHistoryClass = async (lc: { id: number; title?: string; scheduled_start?: string }) => {
+    if (!currentUser?.is_superuser) return;
+    const when = lc.scheduled_start ? new Date(lc.scheduled_start).toLocaleString() : "";
+    if (!confirm(
+      `Delete the class “${lc.title || "Untitled"}”${when ? ` (${when})` : ""}?
+
+` +
+      "Its attendance, class report and recording links will be deleted too. " +
+      "The recording file stays in storage. This is saved in the audit log with your name and the time."
+    )) return;
+    setBusyId(lc.id);
+    try {
+      const res = await authedFetch(`/api/courses/live-classes/${lc.id}/`, { method: "DELETE" });
+      if (res.ok) {
+        setClasses((prev) => prev.filter((c) => c.id !== lc.id));
+        setBanner("✓ Class deleted. The deletion is recorded in the audit log.");
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setBanner(err.detail || "Failed to delete the class.");
+      }
+    } catch {
+      setBanner("Network error while deleting the class.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleReconcileZoomReport = async () => {
     if (!attendanceTarget) return;
     setIsReconciling(true);
@@ -1545,6 +1572,18 @@ export default function LiveClassesPage() {
                                 <UsersIcon className="w-3.5 h-3.5 text-zinc-400" /> Attendance
                               </button>
                             </>
+                          )}
+                          {tab === "history" && currentUser?.is_superuser && (
+                            <button
+                              type="button"
+                              disabled={busyId === lc.id}
+                              onClick={() => deleteHistoryClass(lc)}
+                              className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs disabled:opacity-50 transition-colors"
+                              title="Delete this class (super admin only, logged)"
+                              aria-label="Delete class"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           )}
                         </div>
     </>

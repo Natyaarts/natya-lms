@@ -1819,6 +1819,64 @@ class LiveClassViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, IsSuperAdminOrAuthorizedTeacherOrReadOnly]
     pagination_class = LiveClassResultsSetPagination
 
+    def destroy(self, request, *args, **kwargs):
+        """
+        Only a super admin (is_superuser) may delete a class -- not admins,
+        teachers or mentors. Every delete writes an AdminAuditLog entry
+        (who, when, and a snapshot of the class) in the same transaction;
+        if the log cannot be written, nothing is deleted. Recording files in
+        S3 are never removed here; their keys are kept in the log.
+        """
+        if not request.user.is_superuser:
+            return Response(
+                {'detail': 'Only the super admin can delete a class.'},
+                status=drf_status.HTTP_403_FORBIDDEN,
+            )
+        from django.db import transaction as db_transaction
+        from users.models import AdminAuditLog
+        from courses.models import LiveClassRecordingFile
+
+        live_class = self.get_object()
+        instructor = live_class.instructor
+        snapshot = {
+            'title': live_class.title,
+            'course_id': live_class.course_id,
+            'course_title': getattr(live_class.course, 'title', ''),
+            'batch_id': live_class.batch_id,
+            'instructor_id': live_class.instructor_id,
+            'instructor_name': (instructor.get_full_name() or instructor.username) if instructor else '',
+            'scheduled_start': live_class.scheduled_start.isoformat() if live_class.scheduled_start else None,
+            'duration_minutes': live_class.duration_minutes,
+            'status': live_class.status,
+            'meeting_provider': live_class.meeting_provider,
+            'zoom_meeting_id': live_class.zoom_meeting_id or '',
+            'recording_url': live_class.recording_url or '',
+            'recording_files': list(
+                LiveClassRecordingFile.objects.filter(live_class=live_class)
+                .exclude(s3_key='').values_list('s3_bucket', 's3_key')
+            ),
+        }
+        when = live_class.scheduled_start.strftime('%d %b %Y %H:%M UTC') if live_class.scheduled_start else 'no date'
+        class_id = live_class.pk
+        with db_transaction.atomic():
+            _, deleted = live_class.delete()
+            snapshot['also_deleted'] = {label: n for label, n in deleted.items() if n}
+            entry = AdminAuditLog.record(
+                actor=request.user,
+                action='LIVE_CLASS_DELETED',
+                target_type='LiveClass',
+                target_id=class_id,
+                description=f"Deleted class '{snapshot['title']}' ({snapshot['course_title']}, batch #{snapshot['batch_id']}, {when})",
+                metadata=snapshot,
+            )
+            if entry is None:
+                db_transaction.set_rollback(True)
+                return Response(
+                    {'detail': 'Could not write the deletion log, so nothing was deleted. Please try again.'},
+                    status=drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+        return Response(status=drf_status.HTTP_204_NO_CONTENT)
+
     def _auto_populate_attendance(self, live_class):
         if not live_class:
             return
