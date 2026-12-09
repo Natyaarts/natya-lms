@@ -17,6 +17,9 @@ const BATCH: ManagedBatch = {
 const COURSES = [
   { id: 7, title: "Adrija Arun Nair", course_type: "LIVE" },
   { id: 9, title: "CMJ Unit 2", course_type: "LIVE" },
+  { id: 12, title: "G 273 BNS", course_type: "LIVE" },
+  { id: 13, title: "G 273 BNS EXTRA", course_type: "LIVE" },
+  { id: 14, title: "G 272 BNS", course_type: "LIVE" },
 ];
 const TEACHERS = [
   { id: 5, username: "ta", first_name: "Teacher", last_name: "A", is_teacher: true },
@@ -174,6 +177,29 @@ describe("BatchManageModal", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith("Batch created."));
     expect(writes()[0]).toMatch(/^POST \/api\/courses\/live-batches\/ /);
     expect(writes()[1]).toBe('POST /api/courses/live-batches/777/students/ {"student_id":903}');
+  });
+
+  it("creating: the course search finds numbers however they are typed and narrows the list", async () => {
+    setup(null);
+    const course = screen.getByLabelText(/Course/) as HTMLSelectElement;
+    await waitFor(() => expect(within(course).getByRole("option", { name: "G 273 BNS (Live)" })).toBeInTheDocument());
+    const search = screen.getByRole("searchbox", { name: "Search courses" });
+
+    fireEvent.change(search, { target: { value: "273" } });
+    expect(screen.getByText("2 courses match. Pick one below.")).toBeInTheDocument();
+    const names = within(course).getAllByRole("option").map((o) => o.textContent);
+    expect(names).toEqual(["Choose from the matching courses", "G 273 BNS (Live)", "G 273 BNS EXTRA (Live)"]);
+    expect(course.value).toBe("");
+
+    // No space, mixed case: still found, and a single match is picked automatically.
+    fireEvent.change(search, { target: { value: "g273 bns extra" } });
+    expect(screen.getByText("1 course matches. Pick one below.")).toBeInTheDocument();
+    expect(course.value).toBe("13");
+
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.getByText("No course matches this search.")).toBeInTheDocument();
+    // The chosen course stays visible even when the search hides it.
+    expect(course.value).toBe("13");
   });
 
   it("keeps the box open and says which student changes failed", async () => {

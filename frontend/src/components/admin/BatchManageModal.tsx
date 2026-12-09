@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { Check, Loader2, Plus, Search, Undo2, UserMinus, X } from "lucide-react";
+import { matchesAllWords, searchWords } from "@/lib/textSearch";
 import { fetchAllPages } from "@/lib/batchGroups";
 import { substituteOptions, substitutePayload, teacherName } from "@/lib/batchSubstitutes";
 
@@ -81,8 +82,7 @@ function personDetail(p: Person): string {
 }
 
 function matchesQuery(p: Person, q: string): boolean {
-  if (!q) return true;
-  return [personName(p), p.username, p.phone_number, p.email].some((v) => (v || "").toLowerCase().includes(q));
+  return matchesAllWords(searchWords(q), [personName(p), p.username, p.phone_number, p.email]);
 }
 
 async function loadDeps(fetcher: Fetcher, isFullAdmin: boolean, currentUser: Person | null): Promise<Deps> {
@@ -372,6 +372,11 @@ export default function BatchManageModal({
   }, [hasChanges, onClose]);
 
   // ---- Header facts ----
+  // Course box: type part of the name or a number ("273", "g273 bns") to narrow the list.
+  const [courseQuery, setCourseQuery] = useState("");
+  const courseWords = searchWords(courseQuery);
+  const matchingCourses = (deps?.courses || []).filter((c) => matchesAllWords(courseWords, [c.title, String(c.id)]));
+
   const courseTitle =
     deps?.courses.find((c) => String(c.id) === form.courseId)?.title || (batch?.course_title ?? "");
   const teacher = staff.find((u) => String(u.id) === form.instructorId);
@@ -730,6 +735,33 @@ export default function BatchManageModal({
                 <label className={labelCls} htmlFor={`${titleId}-course`}>
                   Course *
                 </label>
+                <div className="relative mb-2">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
+                  <input
+                    type="search"
+                    value={courseQuery}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setCourseQuery(value);
+                      // Creating a batch: when the search leaves exactly one course, pick it.
+                      if (!isEdit) {
+                        const words = searchWords(value);
+                        const hits = (deps?.courses || []).filter((c) => matchesAllWords(words, [c.title, String(c.id)]));
+                        if (words.length && hits.length === 1) setForm((f) => ({ ...f, courseId: String(hits[0].id) }));
+                      }
+                    }}
+                    placeholder="Search course by name or number (e.g. 273)"
+                    aria-label="Search courses"
+                    className={`${inputCls} pl-9`}
+                  />
+                </div>
+                {courseWords.length > 0 && (
+                  <p className="text-xs text-zinc-400 mb-1.5" aria-live="polite">
+                    {matchingCourses.length === 0
+                      ? "No course matches this search."
+                      : `${matchingCourses.length} ${matchingCourses.length === 1 ? "course matches" : "courses match"}. Pick one below.`}
+                  </p>
+                )}
                 <select
                   id={`${titleId}-course`}
                   value={form.courseId}
@@ -737,12 +769,14 @@ export default function BatchManageModal({
                   className={inputCls}
                 >
                   <option value="" disabled>
-                    {deps ? "Choose a course" : "Loading courses…"}
+                    {deps ? (courseWords.length ? "Choose from the matching courses" : "Choose a course") : "Loading courses…"}
                   </option>
-                  {form.courseId && !deps?.courses.some((c) => String(c.id) === form.courseId) && (
-                    <option value={form.courseId}>{batch?.course_title || `Course #${form.courseId}`}</option>
+                  {form.courseId && !matchingCourses.some((c) => String(c.id) === form.courseId) && (
+                    <option value={form.courseId}>
+                      {deps?.courses.find((c) => String(c.id) === form.courseId)?.title || batch?.course_title || `Course #${form.courseId}`}
+                    </option>
                   )}
-                  {(deps?.courses || []).map((c) => (
+                  {matchingCourses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.title}
                       {c.course_type === "LIVE" ? " (Live)" : ""}

@@ -998,16 +998,27 @@ class AdminUserViewSet(viewsets.ModelViewSet):
         search = params.get('search') or params.get('q')
         if search:
             search = search.strip()
-            from django.db.models import Q
-            qs = qs.filter(
+            from django.db.models import Q, Value
+            from django.db.models.functions import Concat
+            match = (
                 Q(username__icontains=search) |
                 Q(first_name__icontains=search) |
                 Q(last_name__icontains=search) |
+                Q(full_name_search__icontains=search) |
                 Q(email__icontains=search) |
                 Q(phone_number__icontains=search) |
                 Q(state__icontains=search) |
                 Q(district__icontains=search)
             )
+            # Phone numbers are stored as "+919778230233"; also find them when typed
+            # with spaces, dashes, "+91" or a leading 0 ("97782 30233", "09778230233").
+            digits = re.sub(r'\D', '', search)
+            if len(digits) >= 4 and len(digits) * 2 >= len(re.sub(r'\s', '', search)):
+                local = digits.lstrip('0') or digits
+                match |= Q(phone_number__icontains=digits) | Q(phone_number__icontains=local[-10:])
+            qs = qs.annotate(
+                full_name_search=Concat('first_name', Value(' '), 'last_name')
+            ).filter(match)
 
         return qs
 

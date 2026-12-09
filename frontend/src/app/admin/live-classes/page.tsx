@@ -46,6 +46,7 @@ import BatchDetailsModal from "@/components/admin/BatchDetailsModal";
 import BatchManageModal, { type BatchTab } from "@/components/admin/BatchManageModal";
 import ManualRecordingUpload, { type RecordingClassTarget } from "@/components/admin/ManualRecordingUpload";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
+import { matchesAllWords, searchWords } from "@/lib/textSearch";
 import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
 import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
@@ -532,7 +533,7 @@ export default function LiveClassesPage() {
   }, [safeBatches]);
 
   const filteredBatches = useMemo(() => {
-    const q = batchSearch.trim().toLowerCase();
+    const words = searchWords(batchSearch);
     return safeBatches.filter((b: any) => {
       if (!b) return false;
       const mentorLabel = (b.mentor_name || b.mentor_username || "").trim();
@@ -567,14 +568,8 @@ export default function LiveClassesPage() {
         return false;
       }
 
-      if (!q) return true;
-      const courseTitle = (b.course_title || `Course #${b.course}`).toLowerCase();
-      return (
-        courseTitle.includes(q) ||
-        mentorLabel.toLowerCase().includes(q) ||
-        instructorLabel.toLowerCase().includes(q) ||
-        String(b.id).includes(q)
-      );
+      // Spacing and punctuation are ignored: "g273", "G 273" and "273 bns" all find "G 273 BNS".
+      return matchesAllWords(words, [b.course_title || `Course #${b.course}`, mentorLabel, instructorLabel, String(b.id)]);
     });
   }, [safeBatches, batchSearch, batchMentorFilter, batchInstructorFilter, batchTypeFilter]);
 
@@ -597,19 +592,13 @@ export default function LiveClassesPage() {
   const safeClasses = Array.isArray(classes) ? classes : [];
 
   const filteredClasses = useMemo(() => {
-    const q = classSearch.trim().toLowerCase();
+    const words = searchWords(classSearch);
     return safeClasses.filter((lc: any) => {
       if (!lc) return false;
       if (classProviderFilter !== "ALL" && lc.meeting_provider !== classProviderFilter) {
         return false;
       }
-      if (!q) return true;
-      return (
-        (lc.title || "").toLowerCase().includes(q) ||
-        (lc.course_title || "").toLowerCase().includes(q) ||
-        (lc.batch_name || "").toLowerCase().includes(q) ||
-        (lc.instructor_name || "").toLowerCase().includes(q)
-      );
+      return matchesAllWords(words, [lc.title, lc.course_title, lc.batch_name, lc.instructor_name, lc.batch ? `#${lc.batch}` : ""]);
     });
   }, [safeClasses, classSearch, classProviderFilter]);
 
