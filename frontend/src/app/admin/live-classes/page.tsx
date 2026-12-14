@@ -36,7 +36,10 @@ import {
   MessageSquare,
   Sliders,
   Percent,
-  Settings
+  Settings,
+  MoreHorizontal,
+  AlertTriangle,
+  CloudDownload
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import MonthCalendar from "@/components/live-classes/MonthCalendar";
@@ -1144,6 +1147,18 @@ export default function LiveClassesPage() {
   const [watchTarget, setWatchTarget] = useState<any>(null);
   // "Upload recording" box: { target: null } = choose batch & date; { target: class } = for that class.
   const [recordingUpload, setRecordingUpload] = useState<{ target: RecordingClassTarget | null } | null>(null);
+  // History tab: the row's "more actions" menu, positioned fixed so the scrolling table never clips it.
+  const [historyMenu, setHistoryMenu] = useState<{ lc: any; top: number; right: number } | null>(null);
+  useEffect(() => {
+    if (!historyMenu) return;
+    const close = () => setHistoryMenu(null);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [historyMenu]);
 
   const handleSyncZoomRecording = async (lc: any) => {
     setBusyId(lc.id);
@@ -1575,6 +1590,269 @@ export default function LiveClassesPage() {
                             </button>
                           )}
                         </div>
+    </>
+  );
+
+  // ---------------- History tab: one clear row per class ----------------
+  const historyDateIsFuture = (lc: any) => !!lc.scheduled_start && new Date(lc.scheduled_start).getTime() > Date.now();
+
+  const renderHistoryClassCell = (lc: any) => (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <span className="font-semibold text-white text-sm tracking-tight break-words">{lc.title}</span>
+        {lc.recurrence_rule && (
+          <span title="Part of a recurring series" className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-zinc-400 text-[10px] font-medium">
+            <Repeat className="w-2.5 h-2.5" /> Series
+          </span>
+        )}
+        {lc.status !== "COMPLETED" && (
+          <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded-md uppercase tracking-wide ${STATUS_STYLE[lc.status] || "bg-zinc-800 text-zinc-400"}`}>
+            {lc.status === "LIVE" && <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />}
+            {lc.status}
+          </span>
+        )}
+        {lc.status === "COMPLETED" && historyDateIsFuture(lc) && (
+          <span
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-400 text-[10px] font-semibold"
+            title="This class is marked completed although its date has not come yet. A recording was probably attached to the wrong class in the series."
+          >
+            <AlertTriangle className="w-2.5 h-2.5" /> Future date
+          </span>
+        )}
+      </div>
+      {(lc.course_title || lc.batch_name) && (
+        <p className="text-xs text-zinc-400 mt-0.5 break-words">
+          {lc.course_title}{lc.course_title && lc.batch_name ? " · " : ""}{lc.batch_name}
+        </p>
+      )}
+    </div>
+  );
+
+  const renderHistoryWhen = (lc: any) => {
+    const sched = formatScheduledDate(lc.scheduled_start);
+    const provider = lc.is_recording_only ? "Uploaded" : lc.meeting_provider === "ZOOM" ? "Zoom" : (PROVIDER_LABEL[lc.meeting_provider] || lc.meeting_provider);
+    return (
+      <div className="whitespace-nowrap">
+        <div className="text-xs font-medium text-zinc-200">{sched.datePart}</div>
+        <div className="text-[11px] text-zinc-500 mt-0.5">
+          {sched.timePart} · {lc.duration_minutes} min · {provider}
+        </div>
+        {lc.conducted_minutes != null && (
+          <div className="text-[11px] text-emerald-400 mt-0.5" title="Actual Zoom meeting time">Ran {lc.conducted_minutes} min</div>
+        )}
+      </div>
+    );
+  };
+
+  const renderHistoryAttendance = (lc: any) => {
+    if (lc.is_recording_only) return <span className="text-[11px] text-zinc-500">Recording only</span>;
+    const total = lc.attendance_total_count || 0;
+    const present = lc.attendance_present_count ?? 0;
+    const pct = total ? Math.round((present * 100) / total) : 0;
+    return (
+      <div className="w-36">
+        <button type="button" onClick={() => openAttendance(lc)} className="group w-full text-left" title="View or edit attendance">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-semibold text-zinc-100">
+              {present}<span className="font-normal text-zinc-500"> / {total}</span>
+            </span>
+            <span className="text-[11px] text-zinc-500 group-hover:text-zinc-300 transition-colors">{total ? `${pct}% present` : "No students"}</span>
+          </div>
+          <div className="mt-1.5 h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+            <div
+              className={`h-full rounded-full ${pct >= 75 ? "bg-emerald-400" : pct >= 40 ? "bg-amber-400" : "bg-red-400"}`}
+              style={{ width: `${total ? Math.max(pct, present ? 4 : 0) : 0}%` }}
+            />
+          </div>
+          {lc.attendance_avg_duration > 0 && <div className="mt-1 text-[11px] text-zinc-500">Avg {lc.attendance_avg_duration} min</div>}
+        </button>
+        {lc.unmatched_count > 0 && (
+          <button
+            type="button"
+            onClick={() => openAttendance(lc)}
+            className="mt-1.5 text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            title="People who joined on Zoom but could not be matched to a student. Open attendance to link them."
+          >
+            {lc.unmatched_count} Zoom joiner{lc.unmatched_count > 1 ? "s" : ""} to identify
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderHistoryRecording = (lc: any) => {
+    if (lc.recording_url) {
+      return (
+        <button
+          type="button"
+          onClick={() => setWatchTarget(lc)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-400 text-xs font-semibold transition-colors"
+          title="Watch the recording"
+        >
+          <Play className="w-3 h-3 fill-current" /> Watch
+        </button>
+      );
+    }
+    if (lc.meeting_provider === "ZOOM" && !lc.is_recording_only) {
+      return (
+        <div className="flex flex-col items-start gap-1">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400" title="The Zoom cloud recording is copied here automatically when Zoom finishes processing it">
+            <Clock className="w-3 h-3" /> Waiting for Zoom
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busyId === lc.id}
+              onClick={() => handleSyncZoomRecording(lc)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#facc15] hover:underline disabled:opacity-50"
+              title="Fetch the recording from Zoom now"
+            >
+              <RefreshCw className={`w-3 h-3 ${busyId === lc.id ? "animate-spin" : ""}`} /> Sync now
+            </button>
+            <span className="text-zinc-700">·</span>
+            <button type="button" onClick={() => setRecordingUpload({ target: lc })} className="text-[11px] font-medium text-zinc-400 hover:text-white">
+              Upload video
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => setRecordingUpload({ target: lc })}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-dashed border-white/15 hover:border-[#facc15]/50 text-zinc-400 hover:text-white text-xs font-medium transition-colors"
+        title="Upload this class's recording video"
+      >
+        <Upload className="w-3 h-3" /> Upload video
+      </button>
+    );
+  };
+
+  const renderHistoryReport = (lc: any) => {
+    const [label, cls, Icon, tip] = lc.has_report
+      ? lc.report_visible_to_students
+        ? ["Shared", "bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20", FileText, "Class report is shared with the batch's students (click to view or edit)"]
+        : ["In review", "bg-purple-500/10 border-purple-500/25 text-purple-300 hover:bg-purple-500/20", EyeOff, "Report submitted, waiting for the mentor to review and share it"]
+      : ["Add report", "bg-transparent border-white/15 text-zinc-300 hover:border-[#facc15]/50 hover:text-white", Plus, "No class report yet (click to add one)"];
+    return (
+      <button
+        type="button"
+        onClick={() => openReportModal(lc)}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${cls}`}
+        title={tip as string}
+      >
+        <Icon className="w-3 h-3" /> {label as string}
+      </button>
+    );
+  };
+
+  const renderHistoryMenuButton = (lc: any) => (
+    <button
+      type="button"
+      onClick={(e) => {
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        setHistoryMenu((cur) => (cur?.lc.id === lc.id ? null : { lc, top: r.bottom + 6, right: window.innerWidth - r.right }));
+      }}
+      className={`p-1.5 rounded-lg border transition-colors ${historyMenu?.lc.id === lc.id ? "bg-white/10 border-white/20 text-white" : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"}`}
+      aria-label={`More actions for ${lc.title}`}
+      aria-haspopup="menu"
+      aria-expanded={historyMenu?.lc.id === lc.id}
+    >
+      <MoreHorizontal className="w-4 h-4" />
+    </button>
+  );
+
+  const renderHistoryMenu = () => {
+    if (!historyMenu) return null;
+    const lc = historyMenu.lc;
+    const item = "w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white transition-colors disabled:opacity-50";
+    const run = (fn: () => void) => () => { setHistoryMenu(null); fn(); };
+    return (
+      <>
+        <div className="fixed inset-0 z-[60]" onClick={() => setHistoryMenu(null)} aria-hidden="true" />
+        <div
+          role="menu"
+          className="fixed z-[61] w-56 py-1.5 rounded-xl bg-[#18181b] border border-white/10 shadow-2xl shadow-black/50"
+          style={{ top: Math.min(historyMenu.top, window.innerHeight - 320), right: historyMenu.right }}
+        >
+          {lc.recording_url && (
+            <>
+              <button role="menuitem" className={item} onClick={run(() => setWatchTarget(lc))}><Play className="w-3.5 h-3.5" /> Watch recording</button>
+              <button role="menuitem" className={item} onClick={run(() => { navigator.clipboard.writeText(lc.recording_url); setBanner("✓ Recording link copied."); })}><Copy className="w-3.5 h-3.5" /> Copy recording link</button>
+              <button role="menuitem" className={item} onClick={run(() => { setRecordingTarget(lc); setRecordingUrl(lc.recording_url || ""); })}><Pencil className="w-3.5 h-3.5" /> Edit recording link</button>
+            </>
+          )}
+          {lc.meeting_provider === "ZOOM" && !lc.is_recording_only && (
+            <button role="menuitem" className={item} disabled={busyId === lc.id} onClick={run(() => handleSyncZoomRecording(lc))}><CloudDownload className="w-3.5 h-3.5" /> Sync recording from Zoom</button>
+          )}
+          <button role="menuitem" className={item} onClick={run(() => setRecordingUpload({ target: lc }))}><Upload className="w-3.5 h-3.5" /> {lc.recording_url ? "Replace with uploaded video" : "Upload video"}</button>
+          <div className="my-1 border-t border-white/[0.06]" />
+          {!lc.is_recording_only && (
+            <button role="menuitem" className={item} onClick={run(() => openAttendance(lc))}><UsersIcon className="w-3.5 h-3.5" /> Attendance</button>
+          )}
+          <button role="menuitem" className={item} onClick={run(() => openReportModal(lc))}><FileText className="w-3.5 h-3.5" /> Class report</button>
+          {currentUser?.is_superuser && (
+            <>
+              <div className="my-1 border-t border-white/[0.06]" />
+              <button role="menuitem" className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300 transition-colors disabled:opacity-50" disabled={busyId === lc.id} onClick={run(() => deleteHistoryClass(lc))}>
+                <Trash2 className="w-3.5 h-3.5" /> Delete class
+              </button>
+            </>
+          )}
+        </div>
+      </>
+    );
+  };
+
+  const renderHistoryList = () => (
+    <>
+      {/* Phones and tablets: cards */}
+      <div className="xl:hidden divide-y divide-white/[0.06]">
+        {paginatedClasses.map((lc: any) => (
+          <div key={lc.id} className="p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1.5">
+                {renderHistoryClassCell(lc)}
+                {renderHistoryWhen(lc)}
+              </div>
+              {renderHistoryMenuButton(lc)}
+            </div>
+            <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+              {renderHistoryAttendance(lc)}
+              {renderHistoryRecording(lc)}
+              {renderHistoryReport(lc)}
+            </div>
+          </div>
+        ))}
+      </div>
+      {/* Wide screens: table */}
+      <div className="hidden xl:block overflow-x-auto">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-white/[0.08] text-zinc-500 text-[11px] font-medium">
+              <th className="px-4 py-3 font-medium">Class</th>
+              <th className="px-4 py-3 font-medium">Date &amp; time</th>
+              <th className="px-4 py-3 font-medium">Attendance</th>
+              <th className="px-4 py-3 font-medium">Recording</th>
+              <th className="px-4 py-3 font-medium">Class report</th>
+              <th className="px-4 py-3 w-12"><span className="sr-only">More actions</span></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.06] text-zinc-300">
+            {paginatedClasses.map((lc: any) => (
+              <tr key={lc.id} className="hover:bg-white/[0.02] transition-colors align-top">
+                <td className="px-4 py-4 max-w-xs">{renderHistoryClassCell(lc)}</td>
+                <td className="px-4 py-4">{renderHistoryWhen(lc)}</td>
+                <td className="px-4 py-4">{renderHistoryAttendance(lc)}</td>
+                <td className="px-4 py-4">{renderHistoryRecording(lc)}</td>
+                <td className="px-4 py-4">{renderHistoryReport(lc)}</td>
+                <td className="px-4 py-4 text-right">{renderHistoryMenuButton(lc)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 
@@ -2160,6 +2438,7 @@ export default function LiveClassesPage() {
               </div>
             ) : (
             <>
+            {tab === "history" ? renderHistoryList() : (<>
             {/* Below lg (tablets) Duration/Provider fold into the Scheduled cell so the
                 Actions column keeps its room; the wrapper scrolls instead of clipping. */}
             <div className="xl:hidden divide-y divide-white/[0.06]">
@@ -2292,6 +2571,7 @@ export default function LiveClassesPage() {
               </tbody>
             </table>
             </div>
+            </>)}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-5 py-3.5 border-t border-white/10 bg-[#121216] text-xs text-zinc-400">
               <div className="flex items-center gap-3 flex-wrap">
                 <span>
@@ -3230,6 +3510,8 @@ export default function LiveClassesPage() {
           </Modal>
         )}
       </AnimatePresence>
+
+      {renderHistoryMenu()}
 
       {/* ---------------- Watch Recording Video Player Modal ---------------- */}
       <AnimatePresence>
