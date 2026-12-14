@@ -6,6 +6,11 @@ import { useEffect, useState } from "react";
 import ChatUnreadPill from "@/components/chat/ChatUnreadPill";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 
+const NAV_COLLAPSED_KEY = "natya_admin_nav_collapsed";
+
+type NavLink = { name: string; href: string; icon: React.ReactNode };
+type NavSection = { title: string; links: NavLink[] };
+
 export default function AdminLayout({
   children,
 }: {
@@ -18,6 +23,26 @@ export default function AdminLayout({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   // Below lg the sidebar is an off-canvas drawer.
   const [navOpen, setNavOpen] = useState(false);
+  // Sidebar: quick filter and the sections the admin has folded away (remembered per browser).
+  const [navQuery, setNavQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(NAV_COLLAPSED_KEY) || "[]");
+      if (Array.isArray(saved)) setCollapsed(saved.filter((t) => typeof t === "string"));
+    } catch {}
+  }, []);
+
+  const toggleSection = (title: string) => {
+    setCollapsed((prev) => {
+      const next = prev.includes(title) ? prev.filter((t) => t !== title) : [...prev, title];
+      try {
+        localStorage.setItem(NAV_COLLAPSED_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const handleLogout = async () => {
     try {
@@ -140,10 +165,14 @@ export default function AdminLayout({
     auditLogs: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 8v4l3 3"/><path d="M3.05 11a9 9 0 1 1 .5 4"/><path d="M3 4v7h7"/></svg>,
     billing: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 6v2"/><path d="M12 16v2"/></svg>,
     videoProtection: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>,
+    salary: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>,
+    plans: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>,
+    lock: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
+    scale: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>,
   };
 
   const exitIcon = (
-    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-500"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-500 group-hover:text-zinc-300"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
   );
 
   // Role-aware navigation: Super Admin and Admin (is_staff) both get the
@@ -155,32 +184,36 @@ export default function AdminLayout({
   const isTeacher = !isFullAdmin && !!user?.is_teacher;
   const isMentor = !isFullAdmin && !isTeacher && !!user?.is_mentor;
 
-  // Full Admin/Super Admin gets a sectioned nav (Custom Admin Dashboard
-  // Completion phase's target structure); Teacher/Mentor keep their
-  // existing narrower flat list, unchanged.
-  const sections = isFullAdmin
+  // Full Admin/Super Admin: grouped by job, each page listed once.
+  const sections: NavSection[] = isFullAdmin
     ? [
+        { title: "", links: [{ name: "Overview", href: "/admin", icon: icons.overview }] },
         {
-          title: "Main",
+          title: "People",
           links: [
-            { name: "Overview", href: "/admin", icon: icons.overview },
             { name: "Users", href: "/admin/users", icon: icons.users },
-            { name: "Onboarding Fields", href: "/admin/onboarding-fields", icon: icons.onboarding },
             { name: "Teachers/Mentors", href: "/admin/teachers-mentors", icon: icons.teachersMentors },
+            { name: "Onboarding Fields", href: "/admin/onboarding-fields", icon: icons.onboarding },
+          ],
+        },
+        {
+          title: "Learning",
+          links: [
             { name: "Courses", href: "/admin/courses", icon: icons.courses },
             { name: "Live Classes", href: "/admin/live-classes", icon: icons.liveClasses },
+            { name: "Availability", href: "/admin/availability", icon: icons.availability },
             { name: "Exams", href: "/admin/exams", icon: icons.exams },
             { name: "Assignments", href: "/admin/assignments", icon: icons.assignments },
             { name: "Certificates", href: "/admin/certificates", icon: icons.certificates },
           ],
         },
         {
-          title: "Commerce",
+          title: "Sales",
           links: [
             { name: "Orders", href: "/admin/orders", icon: icons.orders },
             { name: "Payments", href: "/admin/payments", icon: icons.payments },
             { name: "Subscriptions", href: "/admin/subscriptions", icon: icons.subscriptions },
-            { name: "Subscription Plans", href: "/admin/subscription-plans", icon: icons.subscriptionPlans },
+            { name: "Subscription Plans", href: "/admin/subscription-plans", icon: icons.plans },
             { name: "Student Billing", href: "/admin/billing", icon: icons.billing },
             { name: "Refunds", href: "/admin/refunds", icon: icons.refunds },
             { name: "Invoices", href: "/admin/invoices", icon: icons.invoices },
@@ -191,8 +224,8 @@ export default function AdminLayout({
           links: [
             { name: "Earnings", href: "/admin/earnings", icon: icons.earnings },
             { name: "Payouts", href: "/admin/payouts", icon: icons.payouts },
-            { name: "Teacher Salary", href: "/admin/teacher-salary", icon: icons.earnings },
-            { name: "Reconciliation", href: "/admin/reconciliation", icon: icons.reconciliation },
+            { name: "Teacher Salary", href: "/admin/teacher-salary", icon: icons.salary },
+            { name: "Reconciliation", href: "/admin/reconciliation", icon: icons.scale },
           ],
         },
         {
@@ -203,19 +236,17 @@ export default function AdminLayout({
           ],
         },
         {
-          title: "Operations",
+          title: "System",
           links: [
-            { name: "Availability", href: "/admin/availability", icon: icons.availability },
-            { name: "Onboarding", href: "/admin/onboarding-fields", icon: icons.onboarding },
             { name: "Audit Logs", href: "/admin/audit-logs", icon: icons.auditLogs },
-            { name: "Video Protection", href: "/admin/video-protection", icon: icons.videoProtection },
+            { name: "Video Protection", href: "/admin/video-protection", icon: icons.lock },
           ],
         },
       ]
     : isTeacher
     ? [
         {
-          title: "Main Menu",
+          title: "Menu",
           links: [
             { name: "My Courses", href: "/admin/courses", icon: icons.courses },
             { name: "My Students", href: "/admin/students", icon: icons.users },
@@ -230,7 +261,7 @@ export default function AdminLayout({
     : isMentor
     ? [
         {
-          title: "Main Menu",
+          title: "Menu",
           links: [
             { name: "My Students", href: "/admin/students", icon: icons.users },
             { name: "Live Classes", href: "/admin/live-classes", icon: icons.liveClasses },
@@ -242,6 +273,16 @@ export default function AdminLayout({
         },
       ]
     : [];
+
+  const roleLabel = user?.is_superuser ? "Super Admin" : isFullAdmin ? "Admin" : isTeacher ? "Teacher" : "Mentor";
+  const isLinkActive = (href: string) =>
+    pathname === href || (href !== "/admin" && pathname.startsWith(href + "/"));
+  const query = navQuery.trim().toLowerCase();
+  const visibleSections = query
+    ? sections
+        .map((sec) => ({ ...sec, links: sec.links.filter((l) => l.name.toLowerCase().includes(query)) }))
+        .filter((sec) => sec.links.length > 0)
+    : sections;
 
   return (
     <div className="min-h-dvh bg-[#09090b] text-zinc-100 flex font-sans selection:bg-[#facc15]/30">
@@ -255,74 +296,131 @@ export default function AdminLayout({
       )}
 
       {/* Sidebar: static from lg up, slide-in drawer below */}
-      <div
-        className={`fixed inset-y-0 left-0 z-50 w-64 max-w-[85vw] transform transition-transform duration-200 lg:sticky lg:inset-y-auto lg:top-0 lg:z-auto lg:w-60 lg:translate-x-0 bg-[#09090b] border-r border-white/5 flex flex-col h-dvh ${
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 max-w-[85vw] transform transition-transform duration-200 lg:sticky lg:inset-y-auto lg:top-0 lg:z-auto lg:translate-x-0 bg-[#09090b] border-r border-white/[0.06] flex flex-col h-dvh ${
           navOpen ? "translate-x-0" : "-translate-x-full"
         }`}
+        aria-label="Admin navigation"
       >
-        <div className="h-14 px-6 border-b border-white/5 flex items-center justify-between shrink-0">
-          <Link href={isFullAdmin ? "/admin" : "/admin/courses"} onClick={() => setNavOpen(false)} className="flex items-center gap-2 transition-opacity hover:opacity-80">
-            <img src="/img/logo.png" alt="Natya Admin" className="h-6 w-auto" />
-            <span className="text-[10px] font-bold tracking-widest text-zinc-500 uppercase mt-0.5">
-              {isFullAdmin ? "Admin" : isTeacher ? "Teacher" : "Mentor"}
+        {/* Brand */}
+        <div className="h-16 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
+          <Link href={isFullAdmin ? "/admin" : "/admin/courses"} onClick={() => setNavOpen(false)} className="flex items-center gap-3 min-w-0 rounded-lg transition-opacity hover:opacity-90">
+            <img src="/icon-192.png" alt="" className="h-8 w-8 rounded-lg shrink-0 shadow-sm" />
+            <span className="min-w-0 leading-tight">
+              <span className="block text-sm font-semibold tracking-tight text-white truncate">Natya Learning</span>
+              <span className="block text-[11px] font-medium text-zinc-500 truncate">{roleLabel} Console</span>
             </span>
           </Link>
           <button
             type="button"
             onClick={() => setNavOpen(false)}
-            className="lg:hidden -mr-2 p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5"
+            className="lg:hidden -mr-1 p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5"
             aria-label="Close menu"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           </button>
         </div>
-        
-        <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto custom-scrollbar">
-          {sections.map((section) => (
-            <div key={section.title}>
-              <div className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3 px-3">{section.title}</div>
-              <div className="space-y-1">
-                {section.links.map((link) => {
-                  const isActive = pathname === link.href || (link.href !== "/admin" && pathname.startsWith(link.href + "/"));
-                  return (
-                    <Link
-                      key={link.name}
-                      href={link.href}
-                      onClick={() => setNavOpen(false)}
-                      className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
-                        isActive
-                          ? "bg-white/10 text-white shadow-sm"
-                          : "text-zinc-400 hover:text-white hover:bg-white/5"
-                      }`}
+
+        {/* Quick filter (the full admin menu is long) */}
+        {isFullAdmin && (
+          <div className="px-3 pt-3 shrink-0">
+            <label className="relative block">
+              <span className="sr-only">Search menu</span>
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input
+                type="search"
+                value={navQuery}
+                onChange={(e) => setNavQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Escape") setNavQuery(""); }}
+                placeholder="Search menu"
+                className="w-full h-8 rounded-md bg-white/[0.04] border border-white/[0.06] pl-8 pr-2 text-[13px] text-zinc-200 placeholder:text-zinc-500 outline-none transition-colors focus:border-yellow-400/50 focus:bg-white/[0.06]"
+              />
+            </label>
+          </div>
+        )}
+
+        <nav className="flex-1 px-3 py-3 overflow-y-auto custom-scrollbar">
+          {visibleSections.length === 0 && (
+            <p className="px-3 py-2 text-[13px] text-zinc-500">No menu items match.</p>
+          )}
+          {visibleSections.map((section) => {
+            const hasActive = section.links.some((l) => isLinkActive(l.href));
+            const open = !section.title || !!query || hasActive || !collapsed.includes(section.title);
+            const collapsible = isFullAdmin && !!section.title && !query;
+            return (
+              <div key={section.title || "top"} className="mb-3 last:mb-0">
+                {section.title && (
+                  collapsible ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleSection(section.title)}
+                      aria-expanded={open}
+                      className="group/sec w-full flex items-center justify-between px-3 py-1 mb-0.5 rounded-md text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500 hover:text-zinc-300 transition-colors"
                     >
-                      <div className={`${isActive ? "text-white" : "text-zinc-500"}`}>
-                        {link.icon}
-                      </div>
-                      {link.name}
-                      {link.href === "/admin/messages" && <ChatUnreadPill />}
-                    </Link>
-                  );
-                })}
+                      {section.title}
+                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={`opacity-60 transition-transform group-hover/sec:opacity-100 ${open ? "" : "-rotate-90"}`} aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                  ) : (
+                    <div className="px-3 py-1 mb-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">{section.title}</div>
+                  )
+                )}
+                {open && (
+                  <div className="space-y-0.5">
+                    {section.links.map((link) => {
+                      const isActive = isLinkActive(link.href);
+                      return (
+                        <Link
+                          key={link.href + link.name}
+                          href={link.href}
+                          onClick={() => setNavOpen(false)}
+                          aria-current={isActive ? "page" : undefined}
+                          className={`group relative flex items-center gap-3 rounded-md px-3 py-[7px] text-[13px] font-medium transition-colors ${
+                            isActive
+                              ? "bg-white/[0.07] text-white"
+                              : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-yellow-400" aria-hidden="true" />}
+                          <span className={`shrink-0 transition-colors ${isActive ? "text-yellow-400" : "text-zinc-500 group-hover:text-zinc-300"}`}>
+                            {link.icon}
+                          </span>
+                          <span className="truncate">{link.name}</span>
+                          {link.href === "/admin/messages" && <ChatUnreadPill />}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </nav>
-        
-        <div className="p-4 border-t border-white/5 bg-[#09090b]">
+
+        {/* Signed-in user + leave */}
+        <div className="shrink-0 border-t border-white/[0.06] p-3 space-y-1 bg-[#09090b]">
+          <div className="flex items-center gap-3 px-2 py-1.5 min-w-0">
+            <span className="w-8 h-8 shrink-0 rounded-full bg-yellow-400 text-black flex items-center justify-center text-xs font-bold uppercase">
+              {user ? (user.first_name?.[0] || user.username?.[0] || "A") : "A"}
+            </span>
+            <span className="min-w-0 leading-tight">
+              <span className="block text-[13px] font-medium text-white truncate">{user?.first_name || user?.username || "Admin"}</span>
+              <span className="block text-[11px] text-zinc-500 truncate">{roleLabel}</span>
+            </span>
+          </div>
           {isTeacher ? (
             // A teacher has no student pages to go to: leaving means logging out to the login page.
-            <button type="button" onClick={handleLogout} className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition-all w-full text-left">
+            <button type="button" onClick={handleLogout} className="group flex items-center gap-3 px-3 py-[7px] rounded-md text-[13px] font-medium text-zinc-400 hover:text-white hover:bg-white/[0.04] transition-colors w-full text-left">
               {exitIcon}
               Exit to App
             </button>
           ) : (
-            <Link href="/dashboard" onClick={() => setNavOpen(false)} className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition-all w-full">
+            <Link href="/dashboard" onClick={() => setNavOpen(false)} className="group flex items-center gap-3 px-3 py-[7px] rounded-md text-[13px] font-medium text-zinc-400 hover:text-white hover:bg-white/[0.04] transition-colors w-full">
               {exitIcon}
               Exit to App
             </Link>
           )}
         </div>
-      </div>
+      </aside>
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col h-dvh overflow-hidden bg-[#09090b]">
