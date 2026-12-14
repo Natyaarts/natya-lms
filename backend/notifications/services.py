@@ -291,7 +291,10 @@ class LiveClassNotificationService:
         return []
 
     @staticmethod
-    def notify_scheduled(live_class):
+    def notify_scheduled(live_class, send_whatsapp=True):
+        # send_whatsapp=False: in-app notice only (later occurrences of a recurring series, so
+        # creating a 52-week series sends one WhatsApp, not 52; each class still gets its own
+        # Join-button WhatsApp shortly before it starts -- notify_starting_soon).
         from .models import NotificationType
         from django.conf import settings
         import logging
@@ -304,11 +307,13 @@ class LiveClassNotificationService:
             )
             return
 
+        from .class_time import class_time_for
         students = LiveClassNotificationService._get_assigned_students(live_class)
-        when_str = live_class.scheduled_start.strftime('%b %d, %Y %H:%M')
         template_name = getattr(settings, "INTERAKT_LIVE_SCHEDULED_TEMPLATE", "live_class_scheduled_v1")
 
         for student in students:
+            # In the student's own time zone (from their phone's country), e.g. "... 6:00 PM IST".
+            when_str = class_time_for(student, live_class.scheduled_start)
             try:
                 NotificationService.create_notification(
                     recipient=student,
@@ -320,6 +325,8 @@ class LiveClassNotificationService:
                 )
             except Exception as e:
                 logger.error(f"Failed to create scheduled notification for student {student.id}, class {live_class.id}: {str(e)}", exc_info=True)
+            if not send_whatsapp:
+                continue
             try:
                 student_name = f"{student.first_name} {student.last_name}".strip() or student.username
                 LiveClassNotificationService._enqueue_whatsapp(
@@ -333,6 +340,79 @@ class LiveClassNotificationService:
                 )
             except Exception as e:
                 logger.error(f"Failed to enqueue scheduled WhatsApp for student {student.id}, class {live_class.id}: {str(e)}", exc_info=True)
+
+    @staticmethod
+    def notify_starting_soon(live_class, now=None):
+        """
+        WhatsApp with the Join button to each student shortly before the class, in their own
+        time zone. Run every few minutes by celery beat (notifications.tasks.
+        send_class_starting_whatsapp), so it covers every class, including weekly series
+        created long ago. One message per student per class time: the delivery log's unique
+        key is claimed before the task is queued, so overlapping runs never send twice.
+        Skipped for a student who got a WhatsApp about this class in the last two hours
+        (a class created or moved at the last minute). Returns how many were queued.
+        """
+        from datetime import timedelta
+        from django.conf import settings
+        from django.utils import timezone
+        import logging
+        from .class_time import class_time_for
+        from .models import WhatsAppDeliveryLog
+        logger = logging.getLogger(__name__)
+
+        if not LiveClassNotificationService._has_ready_join_link(live_class):
+            return 0
+        now = now or timezone.now()
+        template_name = getattr(settings, "INTERAKT_LIVE_REMINDER_TEMPLATE", "live_class_scheduled_v1")
+        start_ts = int(live_class.scheduled_start.timestamp())
+        just_messaged = set(
+            WhatsAppDeliveryLog.objects.filter(
+                live_class_id=live_class.id,
+                event_type__in=("SCHEDULED", "RESCHEDULED"),
+                status__in=(WhatsAppDeliveryLog.Status.PENDING, WhatsAppDeliveryLog.Status.SENT),
+                created_at__gte=now - timedelta(hours=2),
+            ).values_list("recipient_id", flat=True)
+        )
+
+        queued = 0
+        for student in LiveClassNotificationService._get_assigned_students(live_class):
+            if student.id in just_messaged:
+                continue
+            if not getattr(student, "whatsapp_opt_in", False) or not (student.phone_number or "").strip():
+                continue
+            key = f"wa:liveclass:{live_class.id}:reminder:{start_ts}:{student.id}"
+            _, claimed = WhatsAppDeliveryLog.objects.get_or_create(
+                idempotency_key=key,
+                defaults={
+                    "recipient_id": student.id,
+                    "live_class_id": live_class.id,
+                    "event_type": "REMINDER",
+                    "template_name": template_name,
+                    "status": WhatsAppDeliveryLog.Status.PENDING,
+                },
+            )
+            if not claimed:
+                continue
+            student_name = f"{student.first_name} {student.last_name}".strip() or student.username
+            try:
+                LiveClassNotificationService._enqueue_whatsapp(
+                    student=student,
+                    live_class=live_class,
+                    event_type="REMINDER",
+                    template_name=template_name,
+                    body_values=[student_name, live_class.course.title, live_class.title,
+                                 class_time_for(student, live_class.scheduled_start)],
+                    button_values={"0": [str(live_class.id)]},
+                    idempotency_key=key,
+                )
+                queued += 1
+            except Exception as e:
+                # Could not queue (broker down): release the claim so the next run tries again.
+                WhatsAppDeliveryLog.objects.filter(
+                    idempotency_key=key, status=WhatsAppDeliveryLog.Status.PENDING, attempts=0
+                ).delete()
+                logger.error(f"Failed to enqueue class-starting WhatsApp for student {student.id}, class {live_class.id}: {str(e)}", exc_info=True)
+        return queued
 
     @staticmethod
     def notify_rescheduled(live_class, old_scheduled_start):
@@ -352,12 +432,13 @@ class LiveClassNotificationService:
 
         students = LiveClassNotificationService._get_assigned_students(live_class)
         new_timestamp = int(live_class.scheduled_start.timestamp())
-        old_str = old_scheduled_start.strftime('%b %d, %Y %H:%M')
-        new_str = live_class.scheduled_start.strftime('%b %d, %Y %H:%M')
+        from .class_time import class_time_for
         join_url = LiveClassNotificationService.build_student_join_url(live_class.id)
         template_name = getattr(settings, "INTERAKT_LIVE_RESCHEDULED_TEMPLATE", "live_class_rescheduled_v1")
 
         for student in students:
+            old_str = class_time_for(student, old_scheduled_start)
+            new_str = class_time_for(student, live_class.scheduled_start)
             try:
                 NotificationService.create_notification(
                     recipient=student,
@@ -384,17 +465,18 @@ class LiveClassNotificationService:
                 logger.error(f"Failed to enqueue rescheduled WhatsApp for student {student.id}, class {live_class.id}: {str(e)}", exc_info=True)
 
     @staticmethod
-    def notify_cancelled(live_class):
+    def notify_cancelled(live_class, send_whatsapp=True):
         from .models import NotificationType
         from django.conf import settings
         import logging
         logger = logging.getLogger(__name__)
 
+        from .class_time import class_time_for
         students = LiveClassNotificationService._get_assigned_students(live_class)
-        when_str = live_class.scheduled_start.strftime('%b %d, %Y %H:%M')
         template_name = getattr(settings, "INTERAKT_LIVE_CANCELLED_TEMPLATE", "live_class_cancelled_v1")
 
         for student in students:
+            when_str = class_time_for(student, live_class.scheduled_start)
             try:
                 NotificationService.create_notification(
                     recipient=student,
@@ -406,6 +488,8 @@ class LiveClassNotificationService:
                 )
             except Exception as e:
                 logger.error(f"Failed to create cancelled notification for student {student.id}, class {live_class.id}: {str(e)}", exc_info=True)
+            if not send_whatsapp:
+                continue
             try:
                 student_name = f"{student.first_name} {student.last_name}".strip() or student.username
                 LiveClassNotificationService._enqueue_whatsapp(

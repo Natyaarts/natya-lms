@@ -66,7 +66,17 @@ def send_live_class_whatsapp_task(
         )
         return {"status": "skipped", "reason": "missing_live_class"}
 
-    if event_type in ("SCHEDULED", "RESCHEDULED") and live_class.meeting_provider == LiveClass.MeetingProvider.ZOOM:
+    if event_type == "REMINDER" and live_class.status not in (
+        LiveClass.ClassStatus.SCHEDULED, LiveClass.ClassStatus.LIVE
+    ):
+        WhatsAppDeliveryLog.objects.filter(id=log.id).update(
+            status=WhatsAppDeliveryLog.Status.SKIPPED,
+            last_error=f"Class is {live_class.status}.",
+            updated_at=timezone.now(),
+        )
+        return {"status": "skipped", "reason": "class_not_scheduled"}
+
+    if event_type in ("SCHEDULED", "RESCHEDULED", "REMINDER") and live_class.meeting_provider == LiveClass.MeetingProvider.ZOOM:
         if not ((live_class.zoom_meeting_id or "").strip() and (live_class.meeting_url or "").strip()):
             WhatsAppDeliveryLog.objects.filter(id=log.id).update(
                 status=WhatsAppDeliveryLog.Status.SKIPPED,
@@ -117,3 +127,33 @@ def send_live_class_whatsapp_task(
             updated_at=timezone.now(),
         )
         return {"status": "failed", "error": str(exc), "idempotency_key": idempotency_key}
+
+
+@shared_task
+def send_class_starting_whatsapp():
+    """
+    Every 5 minutes (celery beat): a WhatsApp with the Join button to the students of each
+    class that starts within the next WHATSAPP_CLASS_REMINDER_MINUTES (0 switches it off),
+    with the time in each student's own time zone. Each student gets it once per class.
+    """
+    from datetime import timedelta
+    from django.conf import settings
+    from courses.models import LiveClass
+    from notifications.services import LiveClassNotificationService
+
+    minutes = int(getattr(settings, "WHATSAPP_CLASS_REMINDER_MINUTES", 60) or 0)
+    if minutes <= 0:
+        return 0
+    now = timezone.now()
+    classes = LiveClass.objects.filter(
+        status__in=(LiveClass.ClassStatus.SCHEDULED, LiveClass.ClassStatus.LIVE),
+        scheduled_start__gt=now,
+        scheduled_start__lte=now + timedelta(minutes=minutes),
+    ).select_related("course", "batch")
+    queued = 0
+    for live_class in classes:
+        try:
+            queued += LiveClassNotificationService.notify_starting_soon(live_class, now=now)
+        except Exception:
+            logger.exception("Class-starting WhatsApp failed for LiveClass #%s", live_class.id)
+    return queued

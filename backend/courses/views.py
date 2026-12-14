@@ -2222,18 +2222,22 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                     status=drf_status.HTTP_409_CONFLICT
                 )
 
+        # One "scheduled" WhatsApp per student for the whole series (the earliest class), not
+        # 52 at once. Every occurrence still gets its in-app notice and reminders, and its own
+        # WhatsApp with the Join button shortly before it starts (send_class_starting_whatsapp).
+        first_id = min(created_instances, key=lambda c: c.scheduled_start).id if created_instances else None
         for instance in created_instances:
-            self._dispatch_scheduled_notifications(instance)
+            self._dispatch_scheduled_notifications(instance, send_whatsapp=(instance.id == first_id))
 
         out_serializer = self.get_serializer(created_instances, many=True)
         return Response(out_serializer.data, status=drf_status.HTTP_201_CREATED)
 
-    def _dispatch_scheduled_notifications(self, live_class):
+    def _dispatch_scheduled_notifications(self, live_class, send_whatsapp=True):
         from django.db import transaction
         from notifications.services import LiveClassNotificationService
 
         def dispatch():
-            LiveClassNotificationService.notify_scheduled(live_class)
+            LiveClassNotificationService.notify_scheduled(live_class, send_whatsapp=send_whatsapp)
             _schedule_class_reminders(live_class)
 
         connection = transaction.get_connection()
@@ -2617,8 +2621,10 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             logger.warning(f"[LiveClassCancelSeries] Zoom teardown not confirmed for: {unreleased}")
 
         def dispatch():
+            # One cancellation WhatsApp per student (the earliest class); in-app for each.
+            first_id = min(cancelled, key=lambda c: c.scheduled_start).id if cancelled else None
             for occ in cancelled:
-                LiveClassNotificationService.notify_cancelled(occ)
+                LiveClassNotificationService.notify_cancelled(occ, send_whatsapp=(occ.id == first_id))
 
         connection = transaction.get_connection()
         if connection.in_atomic_block:

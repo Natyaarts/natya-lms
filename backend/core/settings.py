@@ -570,6 +570,11 @@ INTERAKT_TEMPLATE_NAME = os.getenv('INTERAKT_TEMPLATE_NAME', 'login_otp_v1')
 INTERAKT_LIVE_SCHEDULED_TEMPLATE = os.getenv('INTERAKT_LIVE_SCHEDULED_TEMPLATE', 'live_class_scheduled_v1')
 INTERAKT_LIVE_RESCHEDULED_TEMPLATE = os.getenv('INTERAKT_LIVE_RESCHEDULED_TEMPLATE', 'live_class_rescheduled_v1')
 INTERAKT_LIVE_CANCELLED_TEMPLATE = os.getenv('INTERAKT_LIVE_CANCELLED_TEMPLATE', 'live_class_cancelled_v1')
+# WhatsApp with the Join button shortly before every class (see notifications.tasks.
+# send_class_starting_whatsapp). Same 4 variables + Join button as the scheduled template.
+# WHATSAPP_CLASS_REMINDER_MINUTES=0 switches these off (restart celery after changing it).
+INTERAKT_LIVE_REMINDER_TEMPLATE = os.getenv('INTERAKT_LIVE_REMINDER_TEMPLATE', 'live_class_scheduled_v1')
+WHATSAPP_CLASS_REMINDER_MINUTES = int(os.getenv('WHATSAPP_CLASS_REMINDER_MINUTES', '60') or 0)
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'https://academy.natyaarts.com').rstrip('/')
 
 # Razorpay Settings
@@ -664,6 +669,7 @@ CELERY_TASK_ROUTES = {
     'courses.tasks.zoom_attendance_catch_up_task': {'queue': 'notifications'},
     'courses.tasks.process_zoom_participant_webhook_task': {'queue': 'notifications'},
     'notifications.tasks.send_live_class_whatsapp_task': {'queue': 'notifications'},
+    'notifications.tasks.send_class_starting_whatsapp': {'queue': 'notifications'},
     'billing.tasks.billing_daily_automation': {'queue': 'notifications'},
 }
 
@@ -700,6 +706,11 @@ CELERY_BEAT_SCHEDULE = {
     # Exams: "open now" and "closing soon" notifications for students.
     'exam-reminders': {
         'task': 'exams.tasks.send_exam_reminders',
+        'schedule': crontab(minute='*/5'),
+    },
+    # Live classes: WhatsApp with the Join button to each student shortly before every class.
+    'class-starting-whatsapp': {
+        'task': 'notifications.tasks.send_class_starting_whatsapp',
         'schedule': crontab(minute='*/5'),
     },
 }

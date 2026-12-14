@@ -173,6 +173,8 @@ def send_class_reminder(self, class_id, expected_start_timestamp, reminder_type=
     from courses.services.course_pause import live_class_course_id, paused_student_ids
     paused_ids = paused_student_ids(live_class_course_id(live_class))
 
+    from notifications.class_time import class_time_for
+
     for lbs in students:
         student = lbs.student
         if student.id in paused_ids:
@@ -181,7 +183,8 @@ def send_class_reminder(self, class_id, expected_start_timestamp, reminder_type=
             NotificationService.create_notification(
                 recipient=student,
                 title=f"Reminder: {live_class.title} starts in {label}",
-                body=f"Your live class for {live_class.course.title} will start at {live_class.scheduled_start.strftime('%H:%M')}.",
+                # In the student's own time zone, e.g. "6:00 PM IST" / "12:30 PM GMT".
+                body=f"Your live class for {live_class.course.title} will start at {class_time_for(student, live_class.scheduled_start, with_date=False)}.",
                 notification_type=NotificationType.LIVE_CLASS,
                 action_url=f"/courses/{live_class.course.id}/live",
                 idempotency_key=f"liveclass:{live_class.id}:reminder:{reminder_type}:{student.id}"

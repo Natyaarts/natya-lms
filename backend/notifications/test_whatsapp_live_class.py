@@ -11,6 +11,7 @@ from rest_framework.test import APITestCase
 
 from courses.models import Course, LiveBatch, LiveBatchStudent, LiveClass
 from notifications.models import WhatsAppDeliveryLog
+from notifications.class_time import format_class_time
 from notifications.services import (
     InteraktPermanentError,
     InteraktWhatsAppService,
@@ -52,6 +53,7 @@ class WhatsAppLiveClassNotificationTests(APITestCase):
             is_student=True,
             first_name="Meera",
             phone_number="+919800000012",
+            whatsapp_opt_in=False,  # switched off: must not get WhatsApp
         )
         self.student_other_batch = User.objects.create_user(
             username="wa_s3",
@@ -100,7 +102,9 @@ class WhatsAppLiveClassNotificationTests(APITestCase):
             host_url="https://zoom.us/s/95551112223?zak=secret_host_zak",
         )
 
-    def test_default_opt_in_is_false_and_only_opted_in_batch_students_receive_whatsapp(self):
+    def test_new_users_default_on_and_only_opted_in_batch_students_receive_whatsapp(self):
+        fresh = User.objects.create_user(username="wa_new", email="wa_new@example.com", password="pw")
+        self.assertTrue(fresh.whatsapp_opt_in)
         self.assertFalse(self.student_default_opt_out.whatsapp_opt_in)
 
         ok_resp = mock.MagicMock(status_code=201)
@@ -122,7 +126,7 @@ class WhatsAppLiveClassNotificationTests(APITestCase):
                 "Asha",
                 self.course.title,
                 self.live_class.title,
-                self.live_class.scheduled_start.strftime("%b %d, %Y %H:%M"),
+                format_class_time(self.live_class.scheduled_start, "Asia/Kolkata"),
             ],
         )
         self.assertEqual(sent_payload["template"]["buttonValues"], {"0": [str(self.live_class.id)]})
@@ -133,6 +137,123 @@ class WhatsAppLiveClassNotificationTests(APITestCase):
         log = WhatsAppDeliveryLog.objects.get(recipient=self.student_opted_in, event_type="SCHEDULED")
         self.assertEqual(log.status, WhatsAppDeliveryLog.Status.SENT)
         self.assertEqual(log.provider_message_id, "interakt_msg_1")
+
+    def test_series_occurrences_after_the_first_send_in_app_only(self):
+        from notifications.models import Notification
+
+        with mock.patch("requests.post") as mock_post:
+            LiveClassNotificationService.notify_scheduled(self.live_class, send_whatsapp=False)
+            LiveClassNotificationService.notify_cancelled(self.live_class, send_whatsapp=False)
+        mock_post.assert_not_called()
+        self.assertFalse(WhatsAppDeliveryLog.objects.exists())
+        self.assertTrue(Notification.objects.filter(
+            recipient=self.student_opted_in,
+            idempotency_key=f"liveclass:{self.live_class.id}:scheduled:{self.student_opted_in.id}",
+        ).exists())
+
+    def test_whatsapp_time_is_in_the_students_own_time_zone(self):
+        self.student_opted_in.phone_number = "+971501234567"  # UAE
+        self.student_opted_in.save(update_fields=["phone_number"])
+        ok_resp = mock.MagicMock(status_code=201)
+        ok_resp.json.return_value = {"id": "interakt_msg_uae"}
+        with mock.patch("requests.post", return_value=ok_resp) as mock_post:
+            LiveClassNotificationService.notify_scheduled(self.live_class)
+        sent = mock_post.call_args.kwargs["json"]["template"]["bodyValues"][3]
+        self.assertEqual(sent, format_class_time(self.live_class.scheduled_start, "Asia/Dubai"))
+        self.assertIn("GMT+4", sent)
+
+    def _class_starting_in(self, minutes, title="Morning Adavu"):
+        return LiveClass.objects.create(
+            course=self.course,
+            batch=self.batch_1,
+            instructor=self.teacher,
+            title=title,
+            scheduled_start=timezone.now() + timedelta(minutes=minutes),
+            duration_minutes=15,  # short, so classes a few minutes apart don't overlap for the teacher
+            meeting_provider=LiveClass.MeetingProvider.ZOOM,
+            status=LiveClass.ClassStatus.SCHEDULED,
+            zoom_meeting_id=f"9555{minutes:07d}",
+            meeting_url=f"https://zoom.us/j/9555{minutes:07d}",
+        )
+
+    def test_every_class_gets_one_join_whatsapp_shortly_before_it_starts(self):
+        from notifications.tasks import send_class_starting_whatsapp
+
+        soon = self._class_starting_in(30)  # self.live_class (tomorrow) is outside the hour
+        ok_resp = mock.MagicMock(status_code=201)
+        ok_resp.json.return_value = {"id": "interakt_rem_1"}
+        with mock.patch("requests.post", return_value=ok_resp) as mock_post:
+            self.assertEqual(send_class_starting_whatsapp.apply().get(), 1)
+            self.assertEqual(send_class_starting_whatsapp.apply().get(), 0)  # next 5-minute run
+
+        # Asha only: Meera is switched off, Kiran is in another batch.
+        self.assertEqual(mock_post.call_count, 1)
+        payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(payload["fullPhoneNumber"], "919800000011")
+        self.assertEqual(payload["template"]["name"], "live_class_scheduled_v1")
+        self.assertEqual(
+            payload["template"]["bodyValues"],
+            ["Asha", self.course.title, "Morning Adavu", format_class_time(soon.scheduled_start, "Asia/Kolkata")],
+        )
+        self.assertEqual(payload["template"]["buttonValues"], {"0": [str(soon.id)]})
+        self.assertNotIn("zoom.us", json.dumps(payload).lower())
+        log = WhatsAppDeliveryLog.objects.get(event_type="REMINDER")
+        self.assertEqual(
+            (log.recipient_id, log.live_class_id, log.status, log.provider_message_id),
+            (self.student_opted_in.id, soon.id, WhatsAppDeliveryLog.Status.SENT, "interakt_rem_1"),
+        )
+
+    def test_class_starting_whatsapp_is_in_the_students_own_time_zone(self):
+        from notifications.tasks import send_class_starting_whatsapp
+
+        self.student_opted_in.phone_number = "+447400123456"  # UK
+        self.student_opted_in.save(update_fields=["phone_number"])
+        soon = self._class_starting_in(45)
+        ok_resp = mock.MagicMock(status_code=201)
+        ok_resp.json.return_value = {"id": "interakt_rem_uk"}
+        with mock.patch("requests.post", return_value=ok_resp) as mock_post:
+            send_class_starting_whatsapp.apply().get()
+        sent = mock_post.call_args.kwargs["json"]["template"]["bodyValues"][3]
+        self.assertEqual(sent, format_class_time(soon.scheduled_start, "Europe/London"))
+
+    def test_class_starting_whatsapp_skips_cancelled_far_off_and_just_announced_classes(self):
+        from notifications.tasks import send_class_starting_whatsapp
+
+        cancelled = self._class_starting_in(20, title="Cancelled")
+        cancelled.status = LiveClass.ClassStatus.CANCELLED
+        cancelled.save(update_fields=["status"])
+        self._class_starting_in(90, title="Later today")  # outside the hour: next runs
+        last_minute = self._class_starting_in(40, title="Added at the last minute")
+        ok_resp = mock.MagicMock(status_code=201)
+        ok_resp.json.return_value = {"id": "interakt_sched"}
+        with mock.patch("requests.post", return_value=ok_resp) as mock_post:
+            LiveClassNotificationService.notify_scheduled(last_minute)  # already has its Join button
+            self.assertEqual(mock_post.call_count, 1)
+            self.assertEqual(send_class_starting_whatsapp.apply().get(), 0)
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertFalse(WhatsAppDeliveryLog.objects.filter(event_type="REMINDER").exists())
+
+    @override_settings(WHATSAPP_CLASS_REMINDER_MINUTES=0)
+    def test_class_starting_whatsapp_can_be_switched_off(self):
+        from notifications.tasks import send_class_starting_whatsapp
+
+        self._class_starting_in(30)
+        with mock.patch("requests.post") as mock_post:
+            self.assertEqual(send_class_starting_whatsapp.apply().get(), 0)
+        mock_post.assert_not_called()
+
+    def test_in_app_class_reminder_shows_the_students_own_time(self):
+        from courses.tasks import send_class_reminder
+        from notifications.models import Notification
+
+        self.student_opted_in.phone_number = "+971501234567"  # UAE
+        self.student_opted_in.save(update_fields=["phone_number"])
+        send_class_reminder(self.live_class.id, int(self.live_class.scheduled_start.timestamp()), "1h")
+        body = Notification.objects.get(
+            idempotency_key=f"liveclass:{self.live_class.id}:reminder:1h:{self.student_opted_in.id}"
+        ).body
+        self.assertIn(format_class_time(self.live_class.scheduled_start, "Asia/Dubai", with_date=False), body)
+        self.assertIn("GMT+4", body)
 
     def test_reschedule_and_cancel_notifications_and_duplicate_prevention(self):
         ok_resp = mock.MagicMock(status_code=201)
