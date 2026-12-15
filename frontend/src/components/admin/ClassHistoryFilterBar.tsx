@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { ArrowDownUp, CalendarRange, Loader2, Search, SlidersHorizontal, X } from "lucide-react";
-import SearchSelect from "@/components/admin/SearchSelect";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowDownUp, Loader2, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChoiceChips, FilterPill, OptionList, type PillOption } from "@/components/admin/FilterPill";
 import {
   ATTENDANCE_OPTIONS,
   BATCH_TYPE_OPTIONS,
@@ -17,19 +17,101 @@ import {
   describeDateRange,
   historyPickerOptions,
   type AdminHistoryFilters,
+  type DatePreset,
   type HistoryBatch,
 } from "@/lib/adminClassHistory";
 
-const PANEL_KEY = "natya_history_filters_open";
-const labelCls = "block text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5";
-const controlCls =
-  "w-full bg-black border rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#facc15] transition-colors";
-const control = (active: boolean) => `${controlCls} ${active ? "border-[#facc15]/40 text-white" : "border-white/10 text-zinc-300"}`;
+const labelOf = (options: PillOption[], v: string) => options.find((o) => o.value === v)?.label || v;
+// Every option list starts with its "all" choice; in panels it reads "Any".
+const withAny = (options: PillOption[], any = "Any") => options.map((o, i) => (i === 0 ? { ...o, label: any } : o));
+const withoutAll = (options: PillOption[]) => options.slice(1);
 
-const optionLabel = (options: { value: string; label: string }[], v: string) => options.find((o) => o.value === v)?.label || v;
+function PanelSection({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <p className="text-[11px] font-semibold text-zinc-500 mb-2">{label}</p>
+      {children}
+    </div>
+  );
+}
 
-// Filters for the admin "Live class history" list. The list itself is
-// filtered and paged on the server, so every completed class can be found.
+// Date panel: quick ranges (with their actual dates) and a custom From / To.
+function DatePanel({
+  value,
+  onChange,
+  close,
+}: {
+  value: AdminHistoryFilters;
+  onChange: (patch: Partial<AdminHistoryFilters>) => void;
+  close: () => void;
+}) {
+  const [from, setFrom] = useState(value.datePreset === "custom" ? value.dateFrom : "");
+  const [to, setTo] = useState(value.datePreset === "custom" ? value.dateTo : "");
+  const presets = DATE_PRESET_OPTIONS.filter((o) => o.value !== "all" && o.value !== "custom").map((o) => ({
+    value: o.value,
+    label: o.label,
+    hint: describeDateRange({ ...EMPTY_ADMIN_HISTORY_FILTERS, datePreset: o.value }),
+  }));
+  const isPreset = value.datePreset !== "all" && value.datePreset !== "custom";
+  const field =
+    "w-full h-8 px-2 bg-black border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-[#facc15]";
+  return (
+    <div>
+      <OptionList
+        label="Date range"
+        options={presets}
+        value={isPreset ? value.datePreset : ""}
+        onSelect={(v) => {
+          onChange({ datePreset: v as DatePreset, dateFrom: "", dateTo: "" });
+          close();
+        }}
+      />
+      <div className="border-t border-white/[0.06] p-3 space-y-2.5">
+        <p className="text-[11px] font-semibold text-zinc-500">Custom range</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block">
+            <span className="block text-[10px] text-zinc-500 mb-1">From</span>
+            <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className={field} aria-label="From date" />
+          </label>
+          <label className="block">
+            <span className="block text-[10px] text-zinc-500 mb-1">To</span>
+            <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={field} aria-label="To date" />
+          </label>
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          {value.datePreset !== "all" ? (
+            <button
+              type="button"
+              onClick={() => {
+                onChange({ datePreset: "all", dateFrom: "", dateTo: "" });
+                close();
+              }}
+              className="text-xs text-zinc-400 hover:text-zinc-100"
+            >
+              Clear dates
+            </button>
+          ) : (
+            <span />
+          )}
+          <button
+            type="button"
+            disabled={!from && !to}
+            onClick={() => {
+              onChange({ datePreset: "custom", dateFrom: from, dateTo: to });
+              close();
+            }}
+            className="h-8 px-3.5 rounded-lg bg-[#facc15] hover:bg-yellow-400 text-black text-xs font-semibold disabled:opacity-40 disabled:pointer-events-none"
+          >
+            Apply range
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Filters for the admin "Live class history" list: a search box and one pill
+// per filter. The list itself is filtered and paged on the server.
 export default function ClassHistoryFilterBar({
   value,
   onChange,
@@ -44,21 +126,12 @@ export default function ClassHistoryFilterBar({
   loading: boolean;
 }) {
   const [text, setText] = useState(value.q);
-  const [panelOpen, setPanelOpen] = useState(true);
-
-  useEffect(() => {
-    try {
-      if (localStorage.getItem(PANEL_KEY) === "0") setPanelOpen(false);
-    } catch {}
-  }, []);
-  const togglePanel = () => {
-    setPanelOpen((open) => {
-      try {
-        localStorage.setItem(PANEL_KEY, open ? "0" : "1");
-      } catch {}
-      return !open;
-    });
-  };
+  // Changed from outside (Clear all): show it in the box too.
+  const [seenQ, setSeenQ] = useState(value.q);
+  if (value.q !== seenQ) {
+    setSeenQ(value.q);
+    setText(value.q);
+  }
 
   // Search is sent after a short pause in typing; every other filter at once.
   useEffect(() => {
@@ -66,10 +139,6 @@ export default function ClassHistoryFilterBar({
     const t = setTimeout(() => onChange({ q: text }), 400);
     return () => clearTimeout(t);
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Cleared from outside (Clear all, a chip): show it in the box too.
-  useEffect(() => {
-    setText((t) => (t === value.q ? t : value.q));
-  }, [value.q]);
 
   const options = useMemo(() => historyPickerOptions(batches, value), [batches, value]);
 
@@ -85,213 +154,254 @@ export default function ClassHistoryFilterBar({
 
   const clearAll = () => {
     setText("");
-    const { sort } = value;
-    onChange({ ...EMPTY_ADMIN_HISTORY_FILTERS, sort });
+    onChange({ ...EMPTY_ADMIN_HISTORY_FILTERS, sort: value.sort });
   };
 
   const active = activeFilterCount(value);
-  const panelActive = [
-    value.course, value.batch, value.teacher, value.mentor, value.provider, value.batchType,
-  ].filter(Boolean).length
-    + [value.recording !== "all", value.report !== "all", value.attendance !== "all", value.classType !== "all"].filter(Boolean).length;
-  const range = describeDateRange(value);
+  const dateLabel =
+    value.datePreset === "custom"
+      ? describeDateRange(value)
+      : value.datePreset !== "all"
+        ? labelOf(DATE_PRESET_OPTIONS, value.datePreset)
+        : "";
 
-  const chips: { key: string; label: string; clear: () => void }[] = [];
-  if (value.q.trim()) chips.push({ key: "q", label: `“${value.q.trim()}”`, clear: () => { setText(""); onChange({ q: "" }); } });
-  if (range) chips.push({ key: "date", label: range, clear: () => onChange({ datePreset: "all", dateFrom: "", dateTo: "" }) });
-  if (!panelOpen) {
-    const pick = (key: keyof AdminHistoryFilters, label: string, empty: string) =>
-      chips.push({ key, label, clear: () => set({ [key]: empty } as Partial<AdminHistoryFilters>) });
-    if (value.course) pick("course", `Course: ${optionLabel(options.courses, value.course)}`, "");
-    if (value.batch) pick("batch", options.batches.find((b) => b.value === value.batch)?.label || `Batch #${value.batch}`, "");
-    if (value.teacher) pick("teacher", `Teacher: ${optionLabel(options.teachers, value.teacher)}`, "");
-    if (value.mentor) pick("mentor", `Mentor: ${optionLabel(options.mentors, value.mentor)}`, "");
-    if (value.provider) pick("provider", optionLabel(PROVIDER_OPTIONS, value.provider), "");
-    if (value.recording !== "all") pick("recording", optionLabel(RECORDING_OPTIONS, value.recording), "all");
-    if (value.report !== "all") pick("report", `Report: ${optionLabel(REPORT_OPTIONS, value.report)}`, "all");
-    if (value.attendance !== "all") pick("attendance", optionLabel(ATTENDANCE_OPTIONS, value.attendance), "all");
-    if (value.classType !== "all") pick("classType", optionLabel(CLASS_TYPE_OPTIONS, value.classType), "all");
-    if (value.batchType) pick("batchType", `${optionLabel(BATCH_TYPE_OPTIONS, value.batchType)} batches`, "");
-  }
+  const resetMore = () =>
+    set({ mentor: "", provider: "", attendance: "all", classType: "all", batchType: "" });
 
-  return (
-    <div className="p-4 bg-[#121216] border-b border-white/[0.08] space-y-3" role="search" aria-label="Filter class history">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex-1 min-w-[220px]">
-          <span className={labelCls}>Search</span>
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Class, course, teacher, mentor or batch #"
-              className={`${control(!!value.q.trim())} pl-8 pr-8 placeholder-zinc-500`}
-              aria-label="Search class history"
-            />
-            {text && (
-              <button
-                type="button"
-                onClick={() => { setText(""); onChange({ q: "" }); }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
-                aria-label="Clear search"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <label className="block w-[150px]">
-          <span className={labelCls}><CalendarRange className="inline w-3 h-3 mr-1 -mt-0.5" />Date</span>
-          <select
-            value={value.datePreset}
-            onChange={(e) => onChange({ datePreset: e.target.value as AdminHistoryFilters["datePreset"] })}
-            className={control(value.datePreset !== "all")}
-            aria-label="Date"
-          >
-            {DATE_PRESET_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
-
-        {value.datePreset === "custom" && (
-          <>
-            <label className="block w-[150px]">
-              <span className={labelCls}>From</span>
-              <input
-                type="date"
-                value={value.dateFrom}
-                max={value.dateTo || undefined}
-                onChange={(e) => onChange({ dateFrom: e.target.value })}
-                className={control(!!value.dateFrom)}
-                aria-label="From date"
-              />
-            </label>
-            <label className="block w-[150px]">
-              <span className={labelCls}>To</span>
-              <input
-                type="date"
-                value={value.dateTo}
-                min={value.dateFrom || undefined}
-                onChange={(e) => onChange({ dateTo: e.target.value })}
-                className={control(!!value.dateTo)}
-                aria-label="To date"
-              />
-            </label>
-          </>
-        )}
-
-        <label className="block w-[140px]">
-          <span className={labelCls}><ArrowDownUp className="inline w-3 h-3 mr-1 -mt-0.5" />Sort</span>
-          <select
-            value={value.sort}
-            onChange={(e) => onChange({ sort: e.target.value as AdminHistoryFilters["sort"] })}
-            className={control(false)}
-            aria-label="Sort"
-          >
-            {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
-
-        <button
-          type="button"
-          onClick={togglePanel}
-          aria-expanded={panelOpen}
-          className={`h-[34px] px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            panelOpen ? "bg-white/10 border-white/20 text-white" : "bg-white/5 border-white/10 text-zinc-300 hover:text-white hover:bg-white/10"
-          }`}
+  const morePanel = (close: () => void) => (
+    <div className="p-4 space-y-4">
+      <PanelSection label="Mentor">
+        <select
+          value={value.mentor}
+          onChange={(e) => set({ mentor: e.target.value })}
+          aria-label="Mentor"
+          className="w-full h-8 px-2 bg-black border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-[#facc15]"
         >
-          <SlidersHorizontal className="w-3.5 h-3.5" /> {panelOpen ? "Hide filters" : "More filters"}
-          {panelActive > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#facc15] text-black text-[10px] font-bold flex items-center justify-center">
-              {panelActive}
-            </span>
-          )}
+          <option value="">Any mentor</option>
+          {options.mentors.map((m) => (
+            <option key={m.value} value={m.value}>{m.label}</option>
+          ))}
+        </select>
+      </PanelSection>
+      <PanelSection label="Provider">
+        <ChoiceChips label="Provider" options={withAny(PROVIDER_OPTIONS)} value={value.provider} onChange={(v) => set({ provider: v })} />
+      </PanelSection>
+      <PanelSection label="Attendance">
+        <ChoiceChips label="Attendance" options={withAny(ATTENDANCE_OPTIONS)} value={value.attendance} onChange={(v) => set({ attendance: v as AdminHistoryFilters["attendance"] })} />
+      </PanelSection>
+      <PanelSection label="Class type">
+        <ChoiceChips label="Class type" options={withAny(CLASS_TYPE_OPTIONS, "All")} value={value.classType} onChange={(v) => set({ classType: v as AdminHistoryFilters["classType"] })} />
+      </PanelSection>
+      <PanelSection label="Batch type">
+        <ChoiceChips label="Batch type" options={withAny(BATCH_TYPE_OPTIONS)} value={value.batchType} onChange={(v) => set({ batchType: v })} />
+      </PanelSection>
+      <div className="flex items-center justify-between pt-3 border-t border-white/[0.06]">
+        <button type="button" onClick={resetMore} className="text-xs text-zinc-400 hover:text-zinc-100">
+          Reset these
+        </button>
+        <button type="button" onClick={close} className="h-8 px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-100 text-xs font-semibold">
+          Done
         </button>
       </div>
+    </div>
+  );
 
-      {panelOpen && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
-          <div>
-            <span className={labelCls}>Course</span>
-            <SearchSelect label="Course" value={value.course} options={options.courses} onChange={(v) => set({ course: v })} allLabel="All courses" searchPlaceholder="Search courses" />
-          </div>
-          <div>
-            <span className={labelCls}>Batch</span>
-            <SearchSelect label="Batch" value={value.batch} options={options.batches} onChange={(v) => set({ batch: v })} allLabel="All batches" searchPlaceholder="Search batch #, course or teacher" />
-          </div>
-          <div>
-            <span className={labelCls}>Teacher</span>
-            <SearchSelect label="Teacher" value={value.teacher} options={options.teachers} onChange={(v) => set({ teacher: v })} allLabel="All teachers" searchPlaceholder="Search teachers" />
-          </div>
-          <div>
-            <span className={labelCls}>Mentor</span>
-            <SearchSelect label="Mentor" value={value.mentor} options={options.mentors} onChange={(v) => set({ mentor: v })} allLabel="All mentors" searchPlaceholder="Search mentors" />
-          </div>
-          <label className="block">
-            <span className={labelCls}>Provider</span>
-            <select value={value.provider} onChange={(e) => set({ provider: e.target.value })} className={control(!!value.provider)} aria-label="Provider">
-              {PROVIDER_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className={labelCls}>Recording</span>
-            <select value={value.recording} onChange={(e) => set({ recording: e.target.value as AdminHistoryFilters["recording"] })} className={control(value.recording !== "all")} aria-label="Recording">
-              {RECORDING_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className={labelCls}>Class report</span>
-            <select value={value.report} onChange={(e) => set({ report: e.target.value as AdminHistoryFilters["report"] })} className={control(value.report !== "all")} aria-label="Class report">
-              {REPORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className={labelCls}>Attendance</span>
-            <select value={value.attendance} onChange={(e) => set({ attendance: e.target.value as AdminHistoryFilters["attendance"] })} className={control(value.attendance !== "all")} aria-label="Attendance">
-              {ATTENDANCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className={labelCls}>Class type</span>
-            <select value={value.classType} onChange={(e) => set({ classType: e.target.value as AdminHistoryFilters["classType"] })} className={control(value.classType !== "all")} aria-label="Class type">
-              {CLASS_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className={labelCls}>Batch type</span>
-            <select value={value.batchType} onChange={(e) => set({ batchType: e.target.value })} className={control(!!value.batchType)} aria-label="Batch type">
-              {BATCH_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
+  // Filters from "More filters" that are set get their own pill, so they stay visible.
+  const extra: { key: string; label: string; value: string; clear: Partial<AdminHistoryFilters> }[] = [];
+  if (value.mentor) extra.push({ key: "mentor", label: "Mentor", value: labelOf(options.mentors, value.mentor), clear: { mentor: "" } });
+  if (value.provider) extra.push({ key: "provider", label: "Provider", value: labelOf(PROVIDER_OPTIONS, value.provider), clear: { provider: "" } });
+  if (value.attendance !== "all") extra.push({ key: "attendance", label: "Attendance", value: labelOf(ATTENDANCE_OPTIONS, value.attendance), clear: { attendance: "all" } });
+  if (value.classType !== "all") extra.push({ key: "classType", label: "Class type", value: labelOf(CLASS_TYPE_OPTIONS, value.classType), clear: { classType: "all" } });
+  if (value.batchType) extra.push({ key: "batchType", label: "Batch type", value: labelOf(BATCH_TYPE_OPTIONS, value.batchType), clear: { batchType: "" } });
+
+  return (
+    <div className="px-4 py-3.5 bg-[#121216] border-b border-white/[0.08] space-y-2.5" role="search" aria-label="Filter class history">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-72 xl:w-80">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Search class, course, teacher or batch #"
+            aria-label="Search class history"
+            className={`w-full h-9 pl-9 pr-8 bg-black border rounded-lg text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#facc15] transition-colors ${
+              value.q.trim() ? "border-[#facc15]/40" : "border-white/10"
+            }`}
+          />
+          {text && (
+            <button
+              type="button"
+              onClick={() => {
+                setText("");
+                onChange({ q: "" });
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
-      )}
 
-      <div className="flex items-center gap-2 flex-wrap text-[11px] text-zinc-400 min-h-[24px]" aria-live="polite">
+        <FilterPill
+          label="Date"
+          valueLabel={dateLabel}
+          title={describeDateRange(value) || undefined}
+          onClear={() => onChange({ datePreset: "all", dateFrom: "", dateTo: "" })}
+          width={300}
+        >
+          {(close) => <DatePanel value={value} onChange={onChange} close={close} />}
+        </FilterPill>
+
+        <FilterPill label="Course" valueLabel={value.course ? labelOf(options.courses, value.course) : null} onClear={() => set({ course: "" })}>
+          {(close) => (
+            <OptionList
+              label="Course"
+              options={options.courses}
+              value={value.course}
+              allLabel="All courses"
+              searchPlaceholder="Search courses"
+              onSelect={(v) => {
+                set({ course: v });
+                close();
+              }}
+            />
+          )}
+        </FilterPill>
+
+        <FilterPill
+          label="Batch"
+          valueLabel={value.batch ? options.batches.find((b) => b.value === value.batch)?.label || `Batch #${value.batch}` : null}
+          onClear={() => set({ batch: "" })}
+          width={320}
+        >
+          {(close) => (
+            <OptionList
+              label="Batch"
+              options={options.batches}
+              value={value.batch}
+              allLabel="All batches"
+              searchPlaceholder="Search batch #, course or teacher"
+              onSelect={(v) => {
+                set({ batch: v });
+                close();
+              }}
+            />
+          )}
+        </FilterPill>
+
+        <FilterPill label="Teacher" valueLabel={value.teacher ? labelOf(options.teachers, value.teacher) : null} onClear={() => set({ teacher: "" })}>
+          {(close) => (
+            <OptionList
+              label="Teacher"
+              options={options.teachers}
+              value={value.teacher}
+              allLabel="All teachers"
+              searchPlaceholder="Search teachers"
+              onSelect={(v) => {
+                set({ teacher: v });
+                close();
+              }}
+            />
+          )}
+        </FilterPill>
+
+        <FilterPill
+          label="Recording"
+          valueLabel={value.recording !== "all" ? labelOf(RECORDING_OPTIONS, value.recording) : null}
+          onClear={() => set({ recording: "all" })}
+          width={220}
+        >
+          {(close) => (
+            <OptionList
+              label="Recording"
+              options={withoutAll(RECORDING_OPTIONS)}
+              value={value.recording === "all" ? "" : value.recording}
+              allLabel="Any recording"
+              onSelect={(v) => {
+                set({ recording: (v || "all") as AdminHistoryFilters["recording"] });
+                close();
+              }}
+            />
+          )}
+        </FilterPill>
+
+        <FilterPill
+          label="Report"
+          valueLabel={value.report !== "all" ? labelOf(REPORT_OPTIONS, value.report) : null}
+          onClear={() => set({ report: "all" })}
+          width={240}
+        >
+          {(close) => (
+            <OptionList
+              label="Class report"
+              options={withoutAll(REPORT_OPTIONS)}
+              value={value.report === "all" ? "" : value.report}
+              allLabel="Any report"
+              onSelect={(v) => {
+                set({ report: (v || "all") as AdminHistoryFilters["report"] });
+                close();
+              }}
+            />
+          )}
+        </FilterPill>
+
+        {extra.map((x) => (
+          <FilterPill key={x.key} label={x.label} valueLabel={x.value} onClear={() => set(x.clear)} width={360} panelLabel="More filters">
+            {morePanel}
+          </FilterPill>
+        ))}
+
+        <FilterPill label="More filters" icon={<SlidersHorizontal className="w-3.5 h-3.5" />} width={360} panelLabel="More filters">
+          {morePanel}
+        </FilterPill>
+
+        <div className="ml-auto">
+          <FilterPill
+            label="Sort"
+            valueLabel={labelOf(SORT_OPTIONS, value.sort)}
+            variant="plain"
+            icon={<ArrowDownUp className="w-3.5 h-3.5" />}
+            width={200}
+            align="right"
+          >
+            {(close) => (
+              <OptionList
+                label="Sort"
+                options={SORT_OPTIONS}
+                value={value.sort}
+                onSelect={(v) => {
+                  onChange({ sort: v as AdminHistoryFilters["sort"] });
+                  close();
+                }}
+              />
+            )}
+          </FilterPill>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 flex-wrap text-[11px] text-zinc-500 min-h-[18px]" aria-live="polite">
         <span data-testid="history-total">
           {total === null ? (
             "Loading classes…"
           ) : (
             <>
-              <span className="text-white font-semibold">{total.toLocaleString("en-IN")}</span> completed class{total === 1 ? "" : "es"}
+              <span className="text-zinc-200 font-semibold">{total.toLocaleString("en-IN")}</span> completed class{total === 1 ? "" : "es"}
             </>
           )}
         </span>
         {loading && total !== null && (
-          <span className="inline-flex items-center gap-1 text-zinc-500"><Loader2 className="w-3 h-3 animate-spin" /> Updating…</span>
+          <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Updating…</span>
         )}
-        {chips.map((c) => (
-          <span key={c.key} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200">
-            {c.label}
-            <button type="button" onClick={c.clear} className="p-0.5 rounded text-zinc-500 hover:text-white" aria-label={`Remove filter ${c.label}`}>
-              <X className="w-3 h-3" />
-            </button>
-          </span>
-        ))}
         {active > 0 && (
-          <button type="button" onClick={clearAll} className="ml-1 font-semibold text-[#facc15] hover:underline">
-            Clear all filters
-          </button>
+          <>
+            <span aria-hidden="true">·</span>
+            <span>{active} filter{active === 1 ? "" : "s"} applied</span>
+            <button type="button" onClick={clearAll} className="font-semibold text-[#facc15] hover:underline">
+              Clear all filters
+            </button>
+          </>
         )}
       </div>
     </div>

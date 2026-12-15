@@ -220,35 +220,48 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
     expect(lastHistory().get("page_size")).toBe("20");
 
     // Date: a preset sends calendar days plus the browser's time zone.
-    fireEvent.change(screen.getByRole("combobox", { name: "Date" }), { target: { value: "last7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Date" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Date filter" })).getByRole("option", { name: /Last 7 days/ }));
     await waitFor(() => expect(lastHistory().get("date_from")).toMatch(/^\d{4}-\d{2}-\d{2}$/));
     expect(lastHistory().get("tz")).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Date" }), { target: { value: "custom" } });
+    expect(screen.queryByRole("dialog", { name: "Date filter" })).toBeNull();
+
+    // A custom range is applied with one click.
+    fireEvent.click(screen.getByRole("button", { name: "Date: Last 7 days" }));
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-11-01" } });
     fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-11-30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
     await waitFor(() => expect(lastHistory().get("date_to")).toBe("2026-11-30"));
     expect(lastHistory().get("date_from")).toBe("2026-11-01");
 
     // Course: a searchable list built from the batches.
-    fireEvent.click(screen.getByRole("button", { name: "Course: All courses" }));
+    fireEvent.click(screen.getByRole("button", { name: "Course" }));
     const box = screen.getByRole("combobox", { name: "Search courses" });
     fireEvent.change(box, { target: { value: "cmj" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(lastHistory().get("course")).toBe("9"));
     expect(screen.getByRole("button", { name: "Course: CMJ Unit 2" })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Class report" }), { target: { value: "missing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    fireEvent.click(screen.getByRole("option", { name: "No report" }));
     await waitFor(() => expect(lastHistory().get("report")).toBe("missing"));
-    fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "UPLOADED" } });
+
+    // Less common filters live under "More filters"; a chosen one gets its own pill.
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Provider" })).getByRole("radio", { name: "Uploaded video" }));
     await waitFor(() => expect(lastHistory().get("provider")).toBe("UPLOADED"));
-    fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), { target: { value: "oldest" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("button", { name: "Provider: Uploaded video" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sort: Newest first" }));
+    fireEvent.click(screen.getByRole("option", { name: "Oldest first" }));
     await waitFor(() => expect(lastHistory().get("sort")).toBe("oldest"));
 
-    // With the panel hidden, the chosen filters show as removable chips.
-    fireEvent.click(screen.getByRole("button", { name: /Hide filters/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter Course: CMJ Unit 2" }));
+    // Each chosen filter has its own remove (x).
+    fireEvent.click(screen.getByRole("button", { name: "Remove Course filter" }));
     await waitFor(() => expect(lastHistory().get("course")).toBeNull());
     expect(lastHistory().get("report")).toBe("missing");
+    expect(screen.getByTestId("history-total")).toHaveTextContent("completed class");
 
     // Nothing found: say so, and offer to clear every filter (the sort order stays).
     fireEvent.change(screen.getByRole("textbox", { name: "Search class history" }), { target: { value: "zzz" } });

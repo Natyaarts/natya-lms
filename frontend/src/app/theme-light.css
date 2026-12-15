@@ -137,8 +137,7 @@ html[data-theme="light"] .hover\:bg-\[\#15151c\]:hover { background-color: #f4f4
 html[data-theme="light"] .bg-\[\#181508\] { background-color: #fefce8; }
 
 /* Inputs and selects on light cards need a visible edge. */
-/* [data-field]: a button that acts as a form field (components/admin/SearchSelect.tsx). */
-html[data-theme="light"] :is(input, select, textarea, [data-field]).bg-black { background-color: #ffffff; }
+html[data-theme="light"] :is(input, select, textarea).bg-black { background-color: #ffffff; }
 
 /* ---------------------------------------------------------------------------
    4. Brand-yellow and violet text: readable on white
