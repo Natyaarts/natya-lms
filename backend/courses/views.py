@@ -2524,6 +2524,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 status=drf_status.HTTP_404_NOT_FOUND
             )
 
+        was_visible = report.is_visible_to_students
         if 'is_visible_to_students' in request.data:
             val = request.data.get('is_visible_to_students')
             if isinstance(val, str):
@@ -2535,8 +2536,11 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         if 'mentor_feedback' in request.data:
             report.mentor_feedback = request.data.get('mentor_feedback', '')
 
-        report.visible_to_students_toggled_at = timezone.now()
-        report.visible_to_students_toggled_by = user
+        # "Shared by" names whoever last changed what students see; saving only
+        # the mentor feedback keeps it.
+        if report.is_visible_to_students != was_visible:
+            report.visible_to_students_toggled_at = timezone.now()
+            report.visible_to_students_toggled_by = user
         report.save()
 
         return Response(LiveClassReportSerializer(report).data)

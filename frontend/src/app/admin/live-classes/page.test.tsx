@@ -63,6 +63,9 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
         if (url.searchParams.get("q") === "zzz") return json({ count: 0, next: null, results: [] });
         return json({ count: HISTORY.length, next: null, results: HISTORY });
       }
+      const report = path.match(/^\/api\/courses\/live-classes\/(\d+)\/report\/$/);
+      if (report && method === "GET") return json({ detail: "No report submitted for this live class yet." }, 404);
+      if (report && method === "POST") return json({ ...JSON.parse(String(init?.body)), is_visible_to_students: false, teacher_name: "admin" }, 201);
       if (path === "/api/courses/live-classes/") {
         const rows = BY_BATCH[url.searchParams.get("batch") || ""] || [];
         return json({ count: rows.length, next: null, results: rows });
@@ -279,5 +282,26 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
     const before = historyCalls().length;
     fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
     await waitFor(() => expect(historyCalls().length).toBe(before + 1));
+  });
+
+  it("History: Add report opens the class report form; saving closes it and reloads the list", async () => {
+    const historyCalls = () =>
+      fetchMock.mock.calls.filter(([u]) => new URL(String(u)).pathname === "/api/courses/live-classes/history/").length;
+    render(<LiveClassesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /^history$/i }));
+    await screen.findAllByText("No recording class");
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Add report/ })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "No recording class" });
+    expect(await within(dialog).findByText("Not written yet")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "What was covered" }), { target: { value: "Adavus 1-3" } });
+
+    const before = historyCalls();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save report" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText(/Class report saved/)).toBeInTheDocument();
+    await waitFor(() => expect(historyCalls()).toBe(before + 1));
+    const post = fetchMock.mock.calls.find(([u, i]) => String(u).endsWith("/live-classes/301/report/") && i?.method === "POST");
+    expect(JSON.parse(String(post![1].body))).toMatchObject({ topics_covered: "Adavus 1-3", student_engagement: "GOOD" });
   });
 });

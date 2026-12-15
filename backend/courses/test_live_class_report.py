@@ -178,3 +178,36 @@ class LiveClassReportWorkflowTestCase(TestCase):
         self.client.force_authenticate(user=self.other_student)
         res_other_student = self.client.get(f'/api/courses/live-classes/{self.live_class.id}/report/')
         self.assertIn(res_other_student.status_code, [status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND])
+
+    def test_saving_only_mentor_feedback_keeps_who_shared_it(self):
+        report = LiveClassReport.objects.create(
+            live_class=self.live_class,
+            teacher=self.teacher,
+            topics_covered='Alarippu basics.',
+        )
+        url = f'/api/courses/live-classes/{self.live_class.id}/toggle-report-visibility/'
+
+        # The mentor shares it.
+        self.client.force_authenticate(user=self.mentor)
+        res = self.client.post(url, {'is_visible_to_students': True, 'mentor_feedback': 'Good start.'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        report.refresh_from_db()
+        shared_at = report.visible_to_students_toggled_at
+        self.assertEqual(report.visible_to_students_toggled_by, self.mentor)
+
+        # An admin edits only the feedback: still shared, still "shared by" the mentor.
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(url, {'is_visible_to_students': True, 'mentor_feedback': 'Good start. Keep practising.'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        report.refresh_from_db()
+        self.assertTrue(report.is_visible_to_students)
+        self.assertEqual(report.mentor_feedback, 'Good start. Keep practising.')
+        self.assertEqual(report.visible_to_students_toggled_by, self.mentor)
+        self.assertEqual(report.visible_to_students_toggled_at, shared_at)
+
+        # Hiding it again records who did that.
+        res = self.client.post(url, {'is_visible_to_students': False}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        report.refresh_from_db()
+        self.assertFalse(report.is_visible_to_students)
+        self.assertEqual(report.visible_to_students_toggled_by, self.admin)

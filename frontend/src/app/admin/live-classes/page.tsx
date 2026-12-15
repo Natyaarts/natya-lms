@@ -31,9 +31,7 @@ import {
   Sparkles,
   Loader2,
   FileText,
-  Eye,
   EyeOff,
-  MessageSquare,
   Sliders,
   Percent,
   Settings,
@@ -54,6 +52,7 @@ import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
 import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import ClassHistoryFilterBar from "@/components/admin/ClassHistoryFilterBar";
+import ClassReportModal from "@/components/admin/ClassReportModal";
 import {
   EMPTY_ADMIN_HISTORY_FILTERS,
   activeFilterCount,
@@ -1233,134 +1232,9 @@ export default function LiveClassesPage() {
     fetchClasses();
   };
 
-  // ---- Live Class Report State & Handlers ----
+  // ---- Class report (the form loads and saves the report itself) ----
   const [reportTarget, setReportTarget] = useState<any>(null);
-  const [reportLoading, setReportLoading] = useState(false);
-  const [reportSaving, setReportSaving] = useState(false);
-  const [reportToggling, setReportToggling] = useState(false);
-  const [reportForm, setReportForm] = useState({
-    topics_covered: "",
-    student_engagement: "GOOD",
-    engagement_notes: "",
-    homework_instructions: "",
-    areas_of_improvement: "",
-    mentor_feedback: "",
-    is_visible_to_students: false,
-    visible_to_students_toggled_at: null as string | null,
-    visible_to_students_toggled_by_name: null as string | null,
-    teacher_name: null as string | null,
-  });
-
-  const openReportModal = async (lc: any) => {
-    setReportTarget(lc);
-    setReportLoading(true);
-    setReportForm({
-      topics_covered: "",
-      student_engagement: "GOOD",
-      engagement_notes: "",
-      homework_instructions: "",
-      areas_of_improvement: "",
-      mentor_feedback: "",
-      is_visible_to_students: false,
-      visible_to_students_toggled_at: null,
-      visible_to_students_toggled_by_name: null,
-      teacher_name: lc.instructor_name || null,
-    });
-    try {
-      const res = await authedFetch(`/api/courses/live-classes/${lc.id}/report/`);
-      if (res.ok) {
-        const data = await res.json();
-        setReportForm({
-          topics_covered: data.topics_covered || "",
-          student_engagement: data.student_engagement || "GOOD",
-          engagement_notes: data.engagement_notes || "",
-          homework_instructions: data.homework_instructions || "",
-          areas_of_improvement: data.areas_of_improvement || "",
-          mentor_feedback: data.mentor_feedback || "",
-          is_visible_to_students: !!data.is_visible_to_students,
-          visible_to_students_toggled_at: data.visible_to_students_toggled_at || null,
-          visible_to_students_toggled_by_name: data.visible_to_students_toggled_by_name || null,
-          teacher_name: data.teacher_name || lc.instructor_name || null,
-        });
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setReportLoading(false);
-    }
-  };
-
-  const handleSaveReport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!reportTarget) return;
-    if (!reportForm.topics_covered.trim()) {
-      alert("Please enter the topics covered during this class.");
-      return;
-    }
-    setReportSaving(true);
-    try {
-      const res = await authedFetch(`/api/courses/live-classes/${reportTarget.id}/report/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topics_covered: reportForm.topics_covered,
-          student_engagement: reportForm.student_engagement,
-          engagement_notes: reportForm.engagement_notes,
-          homework_instructions: reportForm.homework_instructions,
-          areas_of_improvement: reportForm.areas_of_improvement,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setReportForm((prev) => ({
-          ...prev,
-          ...data,
-          is_visible_to_students: !!data.is_visible_to_students,
-        }));
-        setBanner("✓ Class details & student observations submitted successfully! Assigned mentor and admin can now review.");
-        fetchClasses();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        alert(err.detail || err.error || "Failed to submit class report.");
-      }
-    } catch (e) {
-      alert("Error submitting class report.");
-    } finally {
-      setReportSaving(false);
-    }
-  };
-
-  const handleToggleVisibility = async (newVal?: boolean) => {
-    if (!reportTarget) return;
-    setReportToggling(true);
-    try {
-      const res = await authedFetch(`/api/courses/live-classes/${reportTarget.id}/toggle-report-visibility/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          is_visible_to_students: newVal !== undefined ? newVal : !reportForm.is_visible_to_students,
-          mentor_feedback: reportForm.mentor_feedback,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setReportForm((prev) => ({
-          ...prev,
-          ...data,
-          is_visible_to_students: !!data.is_visible_to_students,
-        }));
-        setBanner(data.is_visible_to_students ? "✓ Class report is now VISIBLE to batch students!" : "✓ Class report is now HIDDEN from students (Mentor Review only).");
-        fetchClasses();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        alert(err.detail || err.error || "Failed to update visibility.");
-      }
-    } catch (e) {
-      alert("Error toggling report visibility.");
-    } finally {
-      setReportToggling(false);
-    }
-  };
+  const openReportModal = (lc: any) => setReportTarget(lc);
 
   // Shared by the wide-screen tables and the card layout used below xl.
   const renderClassStatus = (lc: (typeof paginatedClasses)[number]) => (
@@ -3773,194 +3647,20 @@ export default function LiveClassesPage() {
         />
       )}
 
-      {/* ---------------- Class Report Modal ---------------- */}
-      <AnimatePresence>
-        {reportTarget && (
-          <Modal
-            title={reportTarget.title ? `Class Report: ${reportTarget.title}` : "Class Details & Student Engagement Report"}
-            onClose={() => setReportTarget(null)}
-            wide
-          >
-            {reportLoading ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-3 text-zinc-400">
-                <Loader2 className="w-6 h-6 animate-spin text-[#facc15]" />
-                <p className="text-xs">Loading class report...</p>
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {/* Status Bar */}
-                <div className={`p-4 rounded-xl border flex items-center justify-between flex-wrap gap-3 ${
-                  reportForm.is_visible_to_students
-                    ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                    : "bg-purple-500/10 border-purple-500/20 text-purple-300"
-                }`}>
-                  <div className="flex items-center gap-2.5">
-                    {reportForm.is_visible_to_students ? (
-                      <Eye className="w-5 h-5 text-emerald-400 shrink-0" />
-                    ) : (
-                      <EyeOff className="w-5 h-5 text-purple-400 shrink-0" />
-                    )}
-                    <div>
-                      <div className="text-xs font-bold uppercase tracking-wider">
-                        {reportForm.is_visible_to_students
-                          ? "✓ Published to Batch Students"
-                          : "🔒 Private: Visible to Mentor & Admin Only"}
-                      </div>
-                      <div className="text-[11px] text-zinc-400 mt-0.5">
-                        {reportForm.is_visible_to_students
-                          ? `Shared by ${reportForm.visible_to_students_toggled_by_name || "Mentor"} — visible to students in this batch.`
-                          : "Students cannot see this report until the assigned batch mentor reviews and shares it."}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Mentor Visibility Toggle Button */}
-                  {(isFullAdmin || (reportTarget.batch_mentor_id && reportTarget.batch_mentor_id === currentUser?.id)) && (
-                    <button
-                      type="button"
-                      disabled={reportToggling}
-                      onClick={() => handleToggleVisibility(!reportForm.is_visible_to_students)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm ${
-                        reportForm.is_visible_to_students
-                          ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-white/10"
-                          : "bg-emerald-500 hover:bg-emerald-400 text-black shadow-emerald-500/20"
-                      }`}
-                    >
-                      {reportToggling ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : reportForm.is_visible_to_students ? (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5" /> Unshare with Students
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="w-3.5 h-3.5" /> Share with Students
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                {/* Batch & Instructor Context Pill */}
-                <div className="flex items-center gap-3 p-3 bg-zinc-950/60 rounded-xl border border-white/5 text-xs text-zinc-400 flex-wrap">
-                  {reportTarget.batch_name && (
-                    <div><span className="text-zinc-500">Batch:</span> <span className="text-zinc-200 font-medium">{reportTarget.batch_name}</span></div>
-                  )}
-                  {reportTarget.course_title && (
-                    <div><span className="text-zinc-500">Course:</span> <span className="text-zinc-200 font-medium">{reportTarget.course_title}</span></div>
-                  )}
-                  {reportTarget.instructor_name && (
-                    <div><span className="text-zinc-500">Instructor:</span> <span className="text-zinc-200 font-medium">{reportTarget.instructor_name}</span></div>
-                  )}
-                  {reportTarget.batch_mentor_name && (
-                    <div><span className="text-zinc-500">Mentor:</span> <span className="text-[#facc15] font-medium">{reportTarget.batch_mentor_name}</span></div>
-                  )}
-                </div>
-
-                {/* Teacher Entry Form */}
-                <form onSubmit={handleSaveReport} className="space-y-4">
-                  <div>
-                    <label className={labelCls}>
-                      Topics & Techniques Covered *
-                    </label>
-                    <textarea
-                      required
-                      rows={3}
-                      value={reportForm.topics_covered}
-                      onChange={(e) => setReportForm(f => ({ ...f, topics_covered: e.target.value }))}
-                      placeholder="e.g. Completed Alarippu sequence in Tisra Ekam thalam. Practiced Aramandi variations and Adavu footwork speeds 1-3."
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className={labelCls}>Student Engagement Level</label>
-                      <select
-                        value={reportForm.student_engagement}
-                        onChange={(e) => setReportForm(f => ({ ...f, student_engagement: e.target.value }))}
-                        className={inputCls}
-                      >
-                        <option value="EXCELLENT">🌟 Excellent - Highly Active & Responsive</option>
-                        <option value="GOOD">👍 Good - Attentive & Participative</option>
-                        <option value="AVERAGE">👌 Average - Moderate Participation</option>
-                        <option value="NEEDS_IMPROVEMENT">⚠️ Needs Improvement - Low Focus / Practice Required</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className={labelCls}>Areas of Improvement</label>
-                      <input
-                        type="text"
-                        value={reportForm.areas_of_improvement}
-                        onChange={(e) => setReportForm(f => ({ ...f, areas_of_improvement: e.target.value }))}
-                        placeholder="e.g. Knee depth in Aramandi posture, hand mudra firmness."
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className={labelCls}>Student Engagement & Observations</label>
-                    <textarea
-                      rows={2}
-                      value={reportForm.engagement_notes}
-                      onChange={(e) => setReportForm(f => ({ ...f, engagement_notes: e.target.value }))}
-                      placeholder="e.g. Students responded well to the rhythmic clapping exercises. 2 students had questions about transition tempo."
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div>
-                    <label className={labelCls}>Homework / Practice Instructions</label>
-                    <textarea
-                      rows={2}
-                      value={reportForm.homework_instructions}
-                      onChange={(e) => setReportForm(f => ({ ...f, homework_instructions: e.target.value }))}
-                      placeholder="e.g. Practice Tattu Adavu steps 1-4 with metronome set to 60bpm and 80bpm for 15 minutes daily before next class."
-                      className={inputCls}
-                    />
-                  </div>
-
-                  {/* Mentor Review Notes Section (Editable by Mentor/Admin) */}
-                  {(isFullAdmin || (reportTarget.batch_mentor_id && reportTarget.batch_mentor_id === currentUser?.id)) && (
-                    <div className="pt-2 border-t border-white/10">
-                      <label className="block text-[10px] font-semibold text-[#facc15] mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
-                        <MessageSquare className="w-3.5 h-3.5" /> Mentor Feedback & Remarks
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={reportForm.mentor_feedback}
-                        onChange={(e) => setReportForm(f => ({ ...f, mentor_feedback: e.target.value }))}
-                        placeholder="e.g. Reviewed teacher notes. Excellent progress on Adavus. Approved for student visibility."
-                        className="w-full px-3 py-2 bg-zinc-950 border border-[#facc15]/30 rounded-xl text-white text-sm focus:outline-none focus:border-[#facc15]"
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex gap-2 pt-3 border-t border-white/5">
-                    <button
-                      type="button"
-                      onClick={() => setReportTarget(null)}
-                      className="px-4 py-2.5 bg-white/5 hover:bg-white/10 text-zinc-300 font-semibold rounded-xl transition-all text-xs"
-                    >
-                      Close
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={reportSaving}
-                      className="flex-1 py-2.5 bg-[#facc15] text-black font-bold rounded-xl hover:bg-yellow-500 transition-all text-xs disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {reportSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
-                      <span>{reportSaving ? "Saving..." : "Save Class Report"}</span>
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
-          </Modal>
-        )}
-      </AnimatePresence>
+      {/* ---------------- Class Report ---------------- */}
+      {reportTarget && (
+        <ClassReportModal
+          fetcher={authedFetch}
+          liveClass={reportTarget}
+          viewer={currentUser}
+          onClose={() => setReportTarget(null)}
+          onSaved={(message) => {
+            setReportTarget(null);
+            setBanner(`✓ ${message}`);
+            fetchClasses();
+          }}
+        />
+      )}
     </div>
   );
 }
