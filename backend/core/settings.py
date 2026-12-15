@@ -575,6 +575,9 @@ INTERAKT_LIVE_CANCELLED_TEMPLATE = os.getenv('INTERAKT_LIVE_CANCELLED_TEMPLATE',
 # WHATSAPP_CLASS_REMINDER_MINUTES=0 switches these off (restart celery after changing it).
 INTERAKT_LIVE_REMINDER_TEMPLATE = os.getenv('INTERAKT_LIVE_REMINDER_TEMPLATE', 'live_class_scheduled_v1')
 WHATSAPP_CLASS_REMINDER_MINUTES = int(os.getenv('WHATSAPP_CLASS_REMINDER_MINUTES', '60') or 0)
+# Student's access to a course suspended / restored by an admin (the "Access" switch).
+INTERAKT_ACCESS_SUSPENDED_TEMPLATE = os.getenv('INTERAKT_ACCESS_SUSPENDED_TEMPLATE', 'course_access_suspended_v1')
+INTERAKT_ACCESS_RESUMED_TEMPLATE = os.getenv('INTERAKT_ACCESS_RESUMED_TEMPLATE', 'course_access_resumed_v1')
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'https://academy.natyaarts.com').rstrip('/')
 
 # Razorpay Settings

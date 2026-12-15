@@ -57,8 +57,9 @@ def send_live_class_whatsapp_task(
         )
         return {"status": "skipped", "idempotency_key": idempotency_key}
 
-    live_class = LiveClass.objects.filter(id=live_class_id).first()
-    if not live_class:
+    # live_class_id is None for messages that are not about one class (course access paused/resumed).
+    live_class = LiveClass.objects.filter(id=live_class_id).first() if live_class_id is not None else None
+    if live_class_id is not None and not live_class:
         WhatsAppDeliveryLog.objects.filter(id=log.id).update(
             status=WhatsAppDeliveryLog.Status.SKIPPED,
             last_error="LiveClass not found.",
@@ -66,7 +67,7 @@ def send_live_class_whatsapp_task(
         )
         return {"status": "skipped", "reason": "missing_live_class"}
 
-    if event_type == "REMINDER" and live_class.status not in (
+    if live_class is not None and event_type == "REMINDER" and live_class.status not in (
         LiveClass.ClassStatus.SCHEDULED, LiveClass.ClassStatus.LIVE
     ):
         WhatsAppDeliveryLog.objects.filter(id=log.id).update(
@@ -76,7 +77,7 @@ def send_live_class_whatsapp_task(
         )
         return {"status": "skipped", "reason": "class_not_scheduled"}
 
-    if event_type in ("SCHEDULED", "RESCHEDULED", "REMINDER") and live_class.meeting_provider == LiveClass.MeetingProvider.ZOOM:
+    if live_class is not None and event_type in ("SCHEDULED", "RESCHEDULED", "REMINDER") and live_class.meeting_provider == LiveClass.MeetingProvider.ZOOM:
         if not ((live_class.zoom_meeting_id or "").strip() and (live_class.meeting_url or "").strip()):
             WhatsAppDeliveryLog.objects.filter(id=log.id).update(
                 status=WhatsAppDeliveryLog.Status.SKIPPED,

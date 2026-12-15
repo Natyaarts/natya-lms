@@ -962,6 +962,16 @@ from rest_framework.pagination import PageNumberPagination
 from courses.services.course_pause import admin_pause_state as _course_pause_state  # noqa: E402
 
 
+def _notify_course_access(pause, resumed):
+    """In-app + WhatsApp to the student; a notification problem never fails the admin's switch."""
+    try:
+        from notifications.services import CourseAccessNotificationService
+        CourseAccessNotificationService.notify(pause, resumed=resumed)
+    except Exception:
+        logging.getLogger(__name__).exception("Course access notice failed for pause #%s", pause.id)
+
+
+
 class AdminUserPagination(PageNumberPagination):
     page_size = 50
     page_size_query_param = 'page_size'
@@ -1167,6 +1177,9 @@ class AdminUserViewSet(viewsets.ModelViewSet):
                     description=f"Paused course #{course.id} access for user #{user.id}.",
                     metadata={'course_id': course.id, 'pause_id': active.id, 'reason': reason},
                 )
+                # Tell the student (in-app + WhatsApp) once the pause is saved.
+                _pause = active
+                transaction.on_commit(lambda: _notify_course_access(_pause, resumed=False))
             elif not paused and active:
                 active.resumed_at = timezone.now()
                 active.resumed_by = request.user
@@ -1176,6 +1189,8 @@ class AdminUserViewSet(viewsets.ModelViewSet):
                     description=f"Resumed course #{course.id} access for user #{user.id}.",
                     metadata={'course_id': course.id, 'pause_id': active.id},
                 )
+                _resumed = active
+                transaction.on_commit(lambda: _notify_course_access(_resumed, resumed=True))
                 active = None
 
         if active is not None:

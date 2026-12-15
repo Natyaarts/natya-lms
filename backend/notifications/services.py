@@ -503,3 +503,61 @@ class LiveClassNotificationService:
                 )
             except Exception as e:
                 logger.error(f"Failed to enqueue cancelled WhatsApp for student {student.id}, class {live_class.id}: {str(e)}", exc_info=True)
+
+class CourseAccessNotificationService:
+    """
+    Tells a student when an admin suspends (the "Access" switch, CourseAccessPause) or
+    restores their access to a course: an in-app notice and a WhatsApp (Interakt
+    templates INTERAKT_ACCESS_SUSPENDED_TEMPLATE / INTERAKT_ACCESS_RESUMED_TEMPLATE,
+    variables {{1}} student name, {{2}} course title, no button). One message per
+    pause record, so switching it off and on again tells the student each time.
+    """
+
+    @staticmethod
+    def notify(pause, resumed=False):
+        from django.conf import settings
+        import logging
+        from .models import NotificationType
+        logger = logging.getLogger(__name__)
+
+        student, course = pause.student, pause.course
+        event = "resumed" if resumed else "suspended"
+        if resumed:
+            title = f"Course access restored: {course.title}"
+            body = (f"Your access to {course.title} is active again. "
+                    f"You can join your classes and watch your lessons as before.")
+            template_name = getattr(settings, "INTERAKT_ACCESS_RESUMED_TEMPLATE", "course_access_resumed_v1")
+            action_url = f"/my-courses/{course.id}"
+        else:
+            title = f"Course suspended: {course.title}"
+            body = f"Your access to {course.title} has been suspended. Please contact your mentor."
+            template_name = getattr(settings, "INTERAKT_ACCESS_SUSPENDED_TEMPLATE", "course_access_suspended_v1")
+            action_url = ""
+        try:
+            NotificationService.create_notification(
+                recipient=student,
+                title=title,
+                body=body,
+                notification_type=NotificationType.COURSE_UPDATE,
+                action_url=action_url,
+                idempotency_key=f"access:{event}:{pause.id}",
+            )
+        except Exception as e:
+            logger.error(f"Failed to create access-{event} notice for student {student.id}, course {course.id}: {e}", exc_info=True)
+
+        if not getattr(student, "whatsapp_opt_in", False) or not (student.phone_number or "").strip():
+            return
+        student_name = f"{student.first_name} {student.last_name}".strip() or student.username
+        try:
+            from notifications.tasks import send_live_class_whatsapp_task
+            send_live_class_whatsapp_task.delay(
+                recipient_id=student.id,
+                live_class_id=None,
+                event_type=f"ACCESS_{event.upper()}",
+                template_name=template_name,
+                body_values=[student_name, course.title],
+                button_values=None,
+                idempotency_key=f"wa:access:{event}:{pause.id}",
+            )
+        except Exception as e:
+            logger.error(f"Failed to enqueue access-{event} WhatsApp for student {student.id}, course {course.id}: {e}", exc_info=True)
