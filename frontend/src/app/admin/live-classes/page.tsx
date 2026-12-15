@@ -53,6 +53,13 @@ import { matchesAllWords, searchWords } from "@/lib/textSearch";
 import BatchGroupList from "@/components/admin/BatchGroupList";
 import { groupBatchesByCourse } from "@/lib/batchGroups";
 import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
+import ClassHistoryFilterBar from "@/components/admin/ClassHistoryFilterBar";
+import {
+  EMPTY_ADMIN_HISTORY_FILTERS,
+  activeFilterCount,
+  adminHistoryQuery,
+  type AdminHistoryFilters,
+} from "@/lib/adminClassHistory";
 
 // Phase 2: full scheduling/management UI for Admin, Teacher and Mentor --
 // the backend (LiveClassViewSet/LiveBatchViewSet) already scopes data and
@@ -164,6 +171,14 @@ export default function LiveClassesPage() {
   const [view, setView] = useState<"list" | "calendar">("list");
   // History tab source: this LMS's live classes, or recordings imported from the previous LMS
   const [historySource, setHistorySource] = useState<"live" | "historical">("live");
+  // Live class history is filtered and paged on the server, so every completed
+  // class can be found (not only the latest page).
+  const [historyFilters, setHistoryFilters] = useState<AdminHistoryFilters>(EMPTY_ADMIN_HISTORY_FILTERS);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(20);
+  const [historyCount, setHistoryCount] = useState<number | null>(null);
+  // Each list request gets a number; an answer that arrives after a newer request is dropped.
+  const listSeq = useRef(0);
   const [classes, setClasses] = useState<any[]>([]);
   const [calendarClasses, setCalendarClasses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -205,15 +220,37 @@ export default function LiveClassesPage() {
     }
   };
 
+  const historyQuery = adminHistoryQuery(historyFilters, historyPage, historyPageSize);
+
   const fetchClasses = async () => {
+    const seq = ++listSeq.current;
+    const current = () => seq === listSeq.current;
     setLoading(true);
     setError("");
     if (tab === "batches") {
       await fetchBatches();
-      setLoading(false);
+      if (current()) setLoading(false);
       return;
     }
     try {
+      if (tab === "history") {
+        const res = await authedFetch(`/api/courses/live-classes/history/?${historyQuery}`);
+        if (!current()) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (!current()) return;
+          setClasses(Array.isArray(data) ? data : data.results || []);
+          setHistoryCount(Array.isArray(data) ? data.length : Number(data.count) || 0);
+        } else if (res.status === 404 && historyPage > 1) {
+          // The page no longer exists (fewer classes now): step back.
+          setHistoryPage((p) => Math.max(1, p - 1));
+        } else {
+          const body = await res.json().catch(() => null);
+          const first = body && typeof body === "object" ? Object.values(body).flat()[0] : null;
+          setError(typeof first === "string" ? first : "Failed to load class history.");
+        }
+        return;
+      }
       if (tab === "upcoming") {
         // One "Today & Upcoming" list: today's classes (incl. ones already held)
         // and all upcoming/live classes.
@@ -221,6 +258,7 @@ export default function LiveClassesPage() {
           authedFetch("/api/courses/live-classes/today/?page_size=100"),
           authedFetch("/api/courses/live-classes/upcoming/?page_size=100"),
         ]);
+        if (!current()) return;
         if (!todayRes.ok && !upRes.ok) {
           setError("Failed to load live classes.");
           return;
@@ -230,24 +268,27 @@ export default function LiveClassesPage() {
           const d = await r.json();
           return Array.isArray(d) ? d : d.results || [];
         };
-        setClasses(mergeTodayAndUpcoming(await rows(todayRes), await rows(upRes)));
+        const merged = mergeTodayAndUpcoming(await rows(todayRes), await rows(upRes));
+        if (current()) setClasses(merged);
         return;
       }
       const path = tab === "cancelled"
         ? "/api/courses/live-classes/?status=CANCELLED&page_size=100"
         : `/api/courses/live-classes/${tab}/?page_size=100`;
       const res = await authedFetch(path);
+      if (!current()) return;
       if (res.ok) {
         const data = await res.json();
-        setClasses(Array.isArray(data) ? data : data.results || []);
+        if (current()) setClasses(Array.isArray(data) ? data : data.results || []);
       } else {
         setError("Failed to load live classes.");
       }
     } catch (err) {
+      if (!current()) return;
       console.error(err);
       setError("Network error loading live classes.");
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   };
 
@@ -338,32 +379,28 @@ export default function LiveClassesPage() {
   const [batchTypeFilter, setBatchTypeFilter] = useState<string>("ALL");
   const [detailsBatch, setDetailsBatch] = useState<any | null>(null);
 
+  // The list loads when the tab opens and when Refresh is pressed -- there is
+  // no timed auto-reload (it kept redrawing the page every few seconds).
   useEffect(() => {
     setClassesPage(1);
+    setClasses([]);
+    setHistoryCount(null);
     fetchClasses();
     if (tab === "history") {
+      // Ask the server once to fetch any recent Zoom recordings still missing.
       autoSyncPending();
     }
   }, [tab]);
 
-  const hasPendingRecording = useMemo(() => {
-    const list = Array.isArray(classes) ? classes : [];
-    return list.some(
-      (c) => c.status === "COMPLETED" && c.meeting_provider === "ZOOM" && !c.recording_url
-    );
-  }, [classes]);
-
+  // History: a filter or page change loads that page from the server.
   useEffect(() => {
-    if (tab === "batches" || tab === "settings") return;
-    const pollInterval = hasPendingRecording ? 15000 : 45000;
-    const timer = setInterval(() => {
-      fetchClasses();
-      if (hasPendingRecording) {
-        autoSyncPending();
-      }
-    }, pollInterval);
-    return () => clearInterval(timer);
-  }, [hasPendingRecording, tab]);
+    if (tab === "history") fetchClasses();
+  }, [historyQuery]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const updateHistoryFilters = (patch: Partial<AdminHistoryFilters>) => {
+    setHistoryFilters((prev) => ({ ...prev, ...patch }));
+    setHistoryPage(1);
+  };
   useEffect(() => { fetchBatches(); }, []);
 
   // Calendar view pulls a broader, unfiltered-by-tab window (upcoming +
@@ -1010,6 +1047,8 @@ export default function LiveClassesPage() {
       if (res.ok) {
         setClasses((prev) => prev.filter((c) => c.id !== lc.id));
         setBanner("✓ Class deleted. The deletion is recorded in the audit log.");
+        // History is paged on the server: reload so the count and the page fill up again.
+        if (tab === "history") fetchClasses();
       } else {
         const err = await res.json().catch(() => ({}));
         setBanner(err.detail || "Failed to delete the class.");
@@ -1405,8 +1444,8 @@ export default function LiveClassesPage() {
                                 <>
                                   {lc.meeting_provider === "ZOOM" && (
                                     <div className="flex items-center gap-1.5">
-                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#facc15]/10 border border-[#facc15]/20 text-[#facc15] text-[11px] font-medium animate-pulse" title="Zoom cloud recording is automatically syncing to AWS S3 in background">
-                                        <RefreshCw className="w-3 h-3 animate-spin" /> Auto-syncing to S3
+                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-zinc-400 text-[11px] font-medium" title="The Zoom cloud recording is copied here automatically when Zoom finishes processing it">
+                                        <Clock className="w-3 h-3" /> Waiting for Zoom
                                       </span>
                                       <button
                                         type="button"
@@ -1694,11 +1733,16 @@ export default function LiveClassesPage() {
       );
     }
     if (lc.meeting_provider === "ZOOM" && !lc.is_recording_only) {
+      const recent = !!lc.scheduled_start && Date.now() - new Date(lc.scheduled_start).getTime() < 3 * 24 * 60 * 60 * 1000;
       return (
         <div className="flex flex-col items-start gap-1">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400" title="The Zoom cloud recording is copied here automatically when Zoom finishes processing it">
-            <Clock className="w-3 h-3" /> Waiting for Zoom
-          </span>
+          {recent ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400" title="The Zoom cloud recording is copied here automatically when Zoom finishes processing it">
+              <Clock className="w-3 h-3" /> Waiting for Zoom
+            </span>
+          ) : (
+            <span className="text-[11px] font-medium text-zinc-500" title="No recording was found for this class">No recording</span>
+          )}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -1809,7 +1853,7 @@ export default function LiveClassesPage() {
     <>
       {/* Phones and tablets: cards */}
       <div className="xl:hidden divide-y divide-white/[0.06]">
-        {paginatedClasses.map((lc: any) => (
+        {safeClasses.map((lc: any) => (
           <div key={lc.id} className="p-4 space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1.5">
@@ -1840,7 +1884,7 @@ export default function LiveClassesPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06] text-zinc-300">
-            {paginatedClasses.map((lc: any) => (
+            {safeClasses.map((lc: any) => (
               <tr key={lc.id} className="hover:bg-white/[0.02] transition-colors align-top">
                 <td className="px-4 py-4 max-w-xs">{renderHistoryClassCell(lc)}</td>
                 <td className="px-4 py-4">{renderHistoryWhen(lc)}</td>
@@ -1855,6 +1899,119 @@ export default function LiveClassesPage() {
       </div>
     </>
   );
+
+  const historyTotalPages = Math.max(1, Math.ceil((historyCount || 0) / historyPageSize));
+
+  const renderHistoryPager = () => {
+    const total = historyCount || 0;
+    const page = Math.min(historyPage, historyTotalPages);
+    const first = total ? (page - 1) * historyPageSize + 1 : 0;
+    const last = Math.min(page * historyPageSize, total);
+    const btn = "rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 disabled:opacity-30 disabled:pointer-events-none transition-colors border border-white/5";
+    return (
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-5 py-3.5 border-t border-white/10 bg-[#121216] text-xs text-zinc-400">
+        <div className="flex items-center gap-3 flex-wrap">
+          <span data-testid="history-range">
+            Showing <span className="text-white font-semibold">{first.toLocaleString("en-IN")}</span> to{" "}
+            <span className="text-white font-semibold">{last.toLocaleString("en-IN")}</span> of{" "}
+            <span className="text-white font-semibold">{total.toLocaleString("en-IN")}</span> classes
+          </span>
+          <label className="flex items-center gap-1.5">
+            <span className="text-zinc-500">Rows:</span>
+            <select
+              value={historyPageSize}
+              onChange={(e) => {
+                setHistoryPageSize(Number(e.target.value));
+                setHistoryPage(1);
+              }}
+              className="bg-black border border-white/10 rounded-lg px-2 py-1 text-white text-xs focus:outline-none focus:border-[#facc15]"
+            >
+              {[10, 20, 50, 100].map((sz) => (
+                <option key={sz} value={sz}>{sz} / page</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="flex items-center gap-1">
+          <button type="button" disabled={page <= 1} onClick={() => setHistoryPage(1)} className={`p-1.5 ${btn}`} title="First page">
+            <ChevronsLeft className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" disabled={page <= 1} onClick={() => setHistoryPage(page - 1)} className={`px-2.5 py-1.5 flex items-center gap-1 font-medium ${btn}`}>
+            <ChevronLeft className="w-3.5 h-3.5" /> Prev
+          </button>
+          {buildPageItems(page, historyTotalPages).map((item, idx) =>
+            item === "ellipsis" ? (
+              <span key={`e-${idx}`} className="px-2 text-zinc-600 select-none">…</span>
+            ) : (
+              <button
+                type="button"
+                key={item}
+                onClick={() => setHistoryPage(item)}
+                aria-current={item === page ? "page" : undefined}
+                className={`min-w-[30px] h-[30px] px-2 rounded-lg font-bold transition-all border ${
+                  item === page ? "bg-[#facc15] text-black border-[#facc15] shadow-sm shadow-[#facc15]/20" : "bg-white/5 hover:bg-white/10 text-zinc-300 border-white/5"
+                }`}
+              >
+                {item}
+              </button>
+            )
+          )}
+          <button type="button" disabled={page >= historyTotalPages} onClick={() => setHistoryPage(page + 1)} className={`px-2.5 py-1.5 flex items-center gap-1 font-medium ${btn}`}>
+            Next <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" disabled={page >= historyTotalPages} onClick={() => setHistoryPage(historyTotalPages)} className={`p-1.5 ${btn}`} title="Last page">
+            <ChevronsRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // History tab: filters on top; the list keeps showing (dimmed) while a new page loads.
+  const renderHistoryPanel = () => {
+    const filtered = activeFilterCount(historyFilters) > 0;
+    return (
+      <>
+        <ClassHistoryFilterBar
+          value={historyFilters}
+          onChange={updateHistoryFilters}
+          batches={safeBatches}
+          total={historyCount}
+          loading={loading}
+        />
+        {error ? (
+          <div className="text-center py-16 text-sm space-y-3">
+            <p className="text-red-400">{error}</p>
+            <button type="button" onClick={() => fetchClasses()} className="px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-white rounded-lg text-xs font-semibold transition-colors">
+              Try again
+            </button>
+          </div>
+        ) : loading && safeClasses.length === 0 ? (
+          <div className="text-center py-20 text-zinc-500 text-sm">Loading classes…</div>
+        ) : safeClasses.length === 0 ? (
+          <div className="text-center py-16 text-zinc-500 text-xs space-y-3">
+            <p>{filtered ? "No completed classes match these filters." : "No completed classes yet."}</p>
+            {filtered && (
+              <button
+                type="button"
+                onClick={() => updateHistoryFilters({ ...EMPTY_ADMIN_HISTORY_FILTERS, sort: historyFilters.sort })}
+                className="px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-white rounded-lg font-semibold transition-colors"
+              >
+                Clear all filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className={`transition-opacity ${loading ? "opacity-60" : ""}`} aria-busy={loading}>
+              {renderHistoryList()}
+            </div>
+            {renderHistoryPager()}
+          </>
+        )}
+      </>
+    );
+  };
 
   const renderBatchActions = (b: any) => (
     <>
@@ -1951,6 +2108,21 @@ export default function LiveClassesPage() {
             </button>
           ))}
         </div>
+        <div className="flex items-center gap-2">
+        {view === "list" && tab !== "settings" && !(tab === "history" && historySource === "historical") && (
+          <button
+            type="button"
+            onClick={() => {
+              fetchClasses();
+              if (tab === "history") autoSyncPending();
+            }}
+            disabled={loading}
+            className="px-3 py-2 rounded-xl bg-[#0e0e12] border border-white/10 hover:border-white/20 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+            title="Load the latest classes"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </button>
+        )}
         <div className="flex gap-1.5 p-1 bg-[#0e0e12] border border-white/10 rounded-xl w-max shadow-inner">
           <button
             onClick={() => setView("list")}
@@ -1964,6 +2136,7 @@ export default function LiveClassesPage() {
           >
             <CalendarIcon className="w-3.5 h-3.5" /> Calendar
           </button>
+        </div>
         </div>
       </div>
 
@@ -2352,7 +2525,9 @@ export default function LiveClassesPage() {
               </div>
 
             </div>
-          ) : loading ? (
+          ) : tab === "history" ? (
+            renderHistoryPanel()
+          ) : loading && safeClasses.length === 0 ? (
             <div className="text-center py-20 text-zinc-500 text-sm">Loading live classes...</div>
           ) : error ? (
             <div className="text-center py-20 text-red-400 text-sm">{error}</div>
@@ -2438,7 +2613,6 @@ export default function LiveClassesPage() {
               </div>
             ) : (
             <>
-            {tab === "history" ? renderHistoryList() : (<>
             {/* Below lg (tablets) Duration/Provider fold into the Scheduled cell so the
                 Actions column keeps its room; the wrapper scrolls instead of clipping. */}
             <div className="xl:hidden divide-y divide-white/[0.06]">
@@ -2571,7 +2745,6 @@ export default function LiveClassesPage() {
               </tbody>
             </table>
             </div>
-            </>)}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-5 py-3.5 border-t border-white/10 bg-[#121216] text-xs text-zinc-400">
               <div className="flex items-center gap-3 flex-wrap">
                 <span>

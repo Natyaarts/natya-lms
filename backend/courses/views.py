@@ -3304,8 +3304,13 @@ class LiveClassViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def history(self, request):
+        """Completed classes, newest first; optional filters in services/class_history_filters.py."""
+        from .services.class_history_filters import apply_history_filters
+        course = (request.query_params.get('course') or '').strip()
+        if course and not course.isdigit():
+            return Response({'course': ["Use the course's ID."]}, status=drf_status.HTTP_400_BAD_REQUEST)
         queryset = self.filter_queryset(self.get_queryset())
-        queryset = queryset.filter(status=LiveClass.ClassStatus.COMPLETED).order_by('-scheduled_start')
+        queryset = apply_history_filters(queryset.filter(status=LiveClass.ClassStatus.COMPLETED), request.query_params)
 
         page = self.paginate_queryset(queryset)
         rows = page if page is not None else list(queryset)

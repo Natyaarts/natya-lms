@@ -59,7 +59,10 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
         // One upcoming class per batch in this data, so each is its batch's next.
         return json(UPCOMING.map((c) => ({ batch: c.batch, upcoming_count: 1, next: c })));
       }
-      if (path === "/api/courses/live-classes/history/") return json({ count: HISTORY.length, next: null, results: HISTORY });
+      if (path === "/api/courses/live-classes/history/") {
+        if (url.searchParams.get("q") === "zzz") return json({ count: 0, next: null, results: [] });
+        return json({ count: HISTORY.length, next: null, results: HISTORY });
+      }
       if (path === "/api/courses/live-classes/") {
         const rows = BY_BATCH[url.searchParams.get("batch") || ""] || [];
         return json({ count: rows.length, next: null, results: rows });
@@ -72,6 +75,7 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   const openBatchesTab = async () => {
@@ -200,5 +204,67 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
     dialog = await screen.findByRole("dialog", { name: "Upload class recording" });
     expect(within(dialog).getByText("No recording class")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Search batches")).not.toBeInTheDocument();
+  });
+
+  it("History: filters are applied on the server; the list never reloads on a timer", async () => {
+    const intervals = vi.spyOn(window, "setInterval");
+    const historyCalls = () =>
+      fetchMock.mock.calls.map(([u]) => new URL(String(u))).filter((u) => u.pathname === "/api/courses/live-classes/history/");
+    const lastHistory = () => historyCalls().at(-1)!.searchParams;
+
+    render(<LiveClassesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /^history$/i }));
+    await screen.findAllByText("No recording class");
+    expect(screen.getByTestId("history-total")).toHaveTextContent("2 completed classes");
+    expect(lastHistory().get("page")).toBe("1");
+    expect(lastHistory().get("page_size")).toBe("20");
+
+    // Date: a preset sends calendar days plus the browser's time zone.
+    fireEvent.change(screen.getByRole("combobox", { name: "Date" }), { target: { value: "last7" } });
+    await waitFor(() => expect(lastHistory().get("date_from")).toMatch(/^\d{4}-\d{2}-\d{2}$/));
+    expect(lastHistory().get("tz")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Date" }), { target: { value: "custom" } });
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-11-30" } });
+    await waitFor(() => expect(lastHistory().get("date_to")).toBe("2026-11-30"));
+    expect(lastHistory().get("date_from")).toBe("2026-11-01");
+
+    // Course: a searchable list built from the batches.
+    fireEvent.click(screen.getByRole("button", { name: "Course: All courses" }));
+    const box = screen.getByRole("combobox", { name: "Search courses" });
+    fireEvent.change(box, { target: { value: "cmj" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(lastHistory().get("course")).toBe("9"));
+    expect(screen.getByRole("button", { name: "Course: CMJ Unit 2" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Class report" }), { target: { value: "missing" } });
+    await waitFor(() => expect(lastHistory().get("report")).toBe("missing"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "UPLOADED" } });
+    await waitFor(() => expect(lastHistory().get("provider")).toBe("UPLOADED"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), { target: { value: "oldest" } });
+    await waitFor(() => expect(lastHistory().get("sort")).toBe("oldest"));
+
+    // With the panel hidden, the chosen filters show as removable chips.
+    fireEvent.click(screen.getByRole("button", { name: /Hide filters/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Course: CMJ Unit 2" }));
+    await waitFor(() => expect(lastHistory().get("course")).toBeNull());
+    expect(lastHistory().get("report")).toBe("missing");
+
+    // Nothing found: say so, and offer to clear every filter (the sort order stays).
+    fireEvent.change(screen.getByRole("textbox", { name: "Search class history" }), { target: { value: "zzz" } });
+    expect(await screen.findByText("No completed classes match these filters.")).toBeInTheDocument();
+    expect(lastHistory().get("q")).toBe("zzz");
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear all filters" })[0]);
+    await screen.findAllByText("No recording class");
+    const cleared = lastHistory();
+    expect(["q", "date_from", "report", "provider"].map((k) => cleared.get(k))).toEqual([null, null, null, null]);
+    expect(cleared.get("sort")).toBe("oldest");
+    expect(screen.getByRole("textbox", { name: "Search class history" })).toHaveValue("");
+
+    // No timed auto-reload of the list (it used to redraw every 15-45 s).
+    expect(intervals.mock.calls.filter(([, ms]) => ms === 15000 || ms === 45000)).toHaveLength(0);
+    const before = historyCalls().length;
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await waitFor(() => expect(historyCalls().length).toBe(before + 1));
   });
 });
