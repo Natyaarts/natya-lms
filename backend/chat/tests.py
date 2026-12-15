@@ -1,4 +1,5 @@
 import io
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -6,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError
 from django.test import TestCase
+from django.utils import timezone
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -1056,6 +1058,53 @@ class AdminChatManagementTests(APITestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("Invalid action", res.data['action'])
+
+
+    def test_admin_list_puts_empty_chats_last_and_can_hide_them(self):
+        """Chats with messages come first (latest activity first); empty chats go last or can be hidden."""
+        now = timezone.now()
+        Conversation.objects.filter(pk=self.direct_conv.pk).update(last_message_at=now - timedelta(hours=1))
+        Conversation.objects.filter(pk=self.batch_conv.pk).update(last_message_at=now)
+        empty = Conversation.objects.create(conversation_type=ConversationType.DIRECT, created_by=self.student)
+        ConversationParticipant.objects.create(conversation=empty, user=self.student)
+        ConversationParticipant.objects.create(conversation=empty, user=self.teacher)
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get('/api/chat/admin/conversations/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [c['id'] for c in res.data['results']],
+            [str(self.batch_conv.id), str(self.direct_conv.id), str(empty.id)],
+        )
+
+        res_with = self.client.get('/api/chat/admin/conversations/?has_messages=true')
+        self.assertEqual({c['id'] for c in res_with.data['results']}, {str(self.batch_conv.id), str(self.direct_conv.id)})
+        res_empty = self.client.get('/api/chat/admin/conversations/?has_messages=false')
+        self.assertEqual([c['id'] for c in res_empty.data['results']], [str(empty.id)])
+
+    def test_admin_search_matches_course_title_and_batch_number(self):
+        self.client.force_authenticate(user=self.admin)
+        res_course = self.client.get('/api/chat/admin/conversations/?search=masterclass')
+        self.assertEqual([c['id'] for c in res_course.data['results']], [str(self.batch_conv.id)])
+        for term in (str(self.batch.id), f'Batch #{self.batch.id}', f'batch {self.batch.id}'):
+            res_batch = self.client.get('/api/chat/admin/conversations/', {'search': term})
+            self.assertIn(str(self.batch_conv.id), [c['id'] for c in res_batch.data['results']], term)
+
+    def test_admin_messages_newest_first(self):
+        """order=newest returns the latest messages on page 1; the default stays oldest first."""
+        self.client.force_authenticate(user=self.admin)
+        url = f'/api/chat/admin/conversations/{self.direct_conv.id}/messages/'
+        oldest_first = self.client.get(url)
+        self.assertEqual([m['id'] for m in oldest_first.data['results']], [self.msg1.id, self.msg2.id])
+        newest_first = self.client.get(url, {'order': 'newest'})
+        self.assertEqual([m['id'] for m in newest_first.data['results']], [self.msg2.id, self.msg1.id])
+
+    def test_admin_search_matching_several_people_keeps_message_count(self):
+        """A search that matches two people in one chat must not double its message count."""
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get('/api/chat/admin/conversations/', {'search': 'example.com'})
+        conv_direct = next(c for c in res.data['results'] if c['id'] == str(self.direct_conv.id))
+        self.assertEqual(conv_direct['message_count'], 2)
 
 
 class ChatRecipientsAPITests(APITestCase):

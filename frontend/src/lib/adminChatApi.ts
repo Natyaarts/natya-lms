@@ -86,6 +86,8 @@ export interface AdminConversationFilters {
   date_from?: string;
   date_to?: string;
   search?: string;
+  /** true: only chats with messages; false: only empty ones. */
+  has_messages?: boolean;
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -127,6 +129,7 @@ export async function fetchAdminConversations(
   if (filters.date_from) url.searchParams.set('date_from', filters.date_from);
   if (filters.date_to) url.searchParams.set('date_to', filters.date_to);
   if (filters.search) url.searchParams.set('search', filters.search);
+  if (filters.has_messages !== undefined) url.searchParams.set('has_messages', String(filters.has_messages));
 
   const res = await fetch(url.toString(), {
     credentials: 'include',
@@ -165,10 +168,13 @@ export async function fetchAdminConversationDetail(
 
 export async function fetchAdminMessages(
   conversationId: string,
-  page = 1
+  page = 1,
+  options: { newestFirst?: boolean } = {}
 ): Promise<PaginatedResponse<AdminMessage>> {
   const url = new URL(`${API_BASE}/api/chat/admin/conversations/${conversationId}/messages/`);
   url.searchParams.set('page', String(page));
+  // Newest first: page 1 is the latest messages, page 2 the ones before them...
+  if (options.newestFirst) url.searchParams.set('order', 'newest');
 
   const res = await fetch(url.toString(), {
     credentials: 'include',

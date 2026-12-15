@@ -1,9 +1,10 @@
 import logging
+import re
 import boto3
 from botocore.config import Config
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, F, Prefetch, Q
 from django.http import FileResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -502,13 +503,23 @@ class AdminConversationListView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
 
     def get(self, request):
+        # Latest activity first; chats without any message go last (Postgres
+        # would otherwise put their empty last_message_at first).
         qs = Conversation.objects.all().select_related(
             'course', 'batch', 'created_by'
         ).prefetch_related(
             'participants__user'
         ).annotate(
-            message_count=Count('messages')
-        ).order_by('-last_message_at', '-created_at')
+            # distinct: a search joins the participants, which would repeat each message once per matching person.
+            message_count=Count('messages', distinct=True)
+        ).order_by(F('last_message_at').desc(nulls_last=True), '-created_at')
+
+        # has_messages=true: only chats with at least one message; false: only empty ones.
+        has_messages = (request.query_params.get('has_messages') or '').strip().lower()
+        if has_messages in ('true', '1', 'yes'):
+            qs = qs.filter(message_count__gt=0)
+        elif has_messages in ('false', '0', 'no'):
+            qs = qs.filter(message_count=0)
 
         # Filter by conversation type
         conv_type = request.query_params.get('type') or request.query_params.get('conversation_type')
@@ -541,19 +552,24 @@ class AdminConversationListView(APIView):
         if date_to:
             qs = qs.filter(created_at__date__lte=date_to)
 
-        # Full text search across title, participant name/email/phone/ID
+        # Full text search across title, course, participant name/email/phone/ID
+        # and batch number ("182" or "batch 182").
         search = request.query_params.get('search', '').strip()
         if search:
             search_filter = (
                 Q(title__icontains=search) |
+                Q(course__title__icontains=search) |
                 Q(participants__user__username__icontains=search) |
                 Q(participants__user__first_name__icontains=search) |
                 Q(participants__user__last_name__icontains=search) |
                 Q(participants__user__email__icontains=search) |
                 Q(participants__user__phone_number__icontains=search)
             )
+            batch_number = re.fullmatch(r'(?:batch\s*#?\s*)?(\d{1,9})', search, flags=re.IGNORECASE)
             if search.isdigit():
                 search_filter |= Q(participants__user__id=int(search))
+            if batch_number:
+                search_filter |= Q(batch_id=int(batch_number.group(1)))
             qs = qs.filter(search_filter)
 
         qs = qs.distinct()
@@ -606,9 +622,12 @@ class AdminConversationMessagesView(APIView):
     def get(self, request, conversation_id):
         conversation = get_object_or_404(Conversation, id=conversation_id)
 
+        # order=newest: page 1 holds the latest messages (the admin chat view
+        # opens at the bottom and loads older pages on request).
+        newest_first = (request.query_params.get('order') or '').strip().lower() == 'newest'
         qs = Message.objects.filter(conversation=conversation).select_related(
             'sender', 'deleted_by'
-        ).order_by('created_at')
+        ).order_by(*(('-created_at', '-id') if newest_first else ('created_at', 'id')))
 
         paginator = StandardResultsSetPagination()
         paginator.page_size = 50
