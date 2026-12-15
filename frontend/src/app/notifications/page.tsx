@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, ExternalLink, Bell } from "lucide-react";
+import RequireSignIn from "@/components/auth/RequireSignIn";
 
 // Full web notifications page -- final release audit gap fix
 // ("Notifications exist and NotificationBell exists, but there is no full
@@ -29,6 +30,14 @@ interface NotificationItem {
 type FilterValue = "" | "false" | "true";
 
 export default function NotificationsPage() {
+  return (
+    <RequireSignIn>
+      <Notifications />
+    </RequireSignIn>
+  );
+}
+
+function Notifications() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

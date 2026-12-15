@@ -6,22 +6,27 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { MessageSquare } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import RequireSignIn from "@/components/auth/RequireSignIn";
 import PausedCoursesNotice from "@/components/PausedCoursesNotice";
 import { hasCourseWork, isLiveCourse } from "@/lib/myCourse";
 
 export default function Dashboard() {
+  return (
+    <RequireSignIn>
+      <MyLearning />
+    </RequireSignIn>
+  );
+}
+
+function MyLearning() {
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [courses, setCourses] = useState<any[]>([]);
   const [announcements, setAnnouncements] = useState<any[]>([]);
 
   useEffect(() => {
-    // If auth is loaded and user is not authenticated or not onboarded, redirect
-    if (!authLoading) {
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    // Signed in (RequireSignIn) but not onboarded yet: finish onboarding first.
+    if (!authLoading && user) {
       if (user.is_onboarded === false && !user.is_superuser && !user.is_teacher) {
         window.location.href = "/onboarding";
         return;

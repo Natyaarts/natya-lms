@@ -2,6 +2,11 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import StudentLiveClassesPage from "./page";
 
+// The page is for signed-in people (RequireSignIn); these tests are a signed-in student.
+vi.mock("@/context/AuthContext", () => ({
+  useAuth: () => ({ user: { id: 1, username: "s", is_student: true }, loading: false, isAuthenticated: true }),
+}));
+
 // The page uses motion only inside modals that these tests never open, so each
 // motion.* just renders its children (no props, no DOM wrapper needed here).
 vi.mock("framer-motion", () => ({

@@ -10,6 +10,7 @@ import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTab } from "@/lib/staffHostJoin";
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 import { hasRecording, recordingAccessErrorMessage, recordingAccessPath } from "@/lib/liveRecordingAccess";
+import RequireSignIn from "@/components/auth/RequireSignIn";
 
 // Phase 2: student-facing live classes -- upcoming/today/completed/
 // cancelled, a join button, and per-session attendance/recording access.
@@ -34,6 +35,14 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export default function StudentLiveClassesPage() {
+  return (
+    <RequireSignIn>
+      <LiveClasses />
+    </RequireSignIn>
+  );
+}
+
+function LiveClasses() {
   const [tab, setTab] = useState<"upcoming" | "completed" | "cancelled">("upcoming");
   const [view, setView] = useState<"list" | "calendar">("list");
   // History tab: this LMS's past classes, or recordings imported from the previous LMS.

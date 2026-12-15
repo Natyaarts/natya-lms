@@ -41,9 +41,15 @@ export default function AppHeader() {
   const navLinks = [
     { name: "Explore", href: "/courses" },
     { name: "Bundles", href: "/bundles" },
-    { name: "My Learning", href: "/dashboard" },
-    { name: "Live Classes", href: "/live-classes" },
-    ...(isAuthenticated ? [{ name: "Exams", href: "/exams" }, { name: "Messages", href: "/chat" }] : []),
+    // Only signed-in people have their own learning, classes, exams and messages.
+    ...(isAuthenticated
+      ? [
+          { name: "My Learning", href: "/dashboard" },
+          { name: "Live Classes", href: "/live-classes" },
+          { name: "Exams", href: "/exams" },
+          { name: "Messages", href: "/chat" },
+        ]
+      : []),
   ];
 
   const isLinkActive = (href: string) => {

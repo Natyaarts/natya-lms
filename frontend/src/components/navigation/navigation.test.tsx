@@ -80,4 +80,20 @@ describe("Navigation Components", () => {
     expect(screen.getByText("Live Classes")).toBeDefined();
     expect(screen.getByText("Notifications")).toBeDefined();
   });
+
+  it("visitors who are not signed in only see Explore and Bundles (and sign in / sign up)", () => {
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({ ...mockAuthValue, user: null, isAuthenticated: false });
+    render(<AppHeader />);
+    expect(screen.getByText("Explore")).toBeDefined();
+    expect(screen.getByText("Bundles")).toBeDefined();
+    for (const name of ["My Learning", "Live Classes", "Exams", "Messages"]) expect(screen.queryByText(name)).toBeNull();
+    expect(screen.getByRole("link", { name: "Sign In" })).toBeDefined();
+  });
+
+  it("the phone menu hides My Learning, Live Classes and Notifications from visitors", () => {
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({ ...mockAuthValue, user: null, isAuthenticated: false });
+    render(<MobileNavDrawer isOpen={true} onClose={vi.fn()} />);
+    expect(screen.getByText("Explore Courses")).toBeDefined();
+    for (const name of ["My Learning", "Live Classes", "Notifications", "Messages"]) expect(screen.queryByText(name)).toBeNull();
+  });
 });

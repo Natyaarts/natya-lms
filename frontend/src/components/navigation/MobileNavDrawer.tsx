@@ -115,18 +115,20 @@ export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: Mobi
           <div>
             <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-2">Learning</p>
             <div className="space-y-1">
-              <Link
-                href="/dashboard"
-                onClick={onClose}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                  isActive("/dashboard")
-                    ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
-                    : "text-zinc-300 hover:bg-white/5 hover:text-white"
-                }`}
-              >
-                <BookOpen className="w-4 h-4" />
-                <span>My Learning</span>
-              </Link>
+              {isAuthenticated && (
+                <Link
+                  href="/dashboard"
+                  onClick={onClose}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                    isActive("/dashboard")
+                      ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
+                      : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span>My Learning</span>
+                </Link>
+              )}
 
               <Link
                 href="/courses"
@@ -154,18 +156,20 @@ export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: Mobi
                 <span>Course Bundles</span>
               </Link>
 
-              <Link
-                href="/live-classes"
-                onClick={onClose}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                  isActive("/live-classes")
-                    ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
-                    : "text-zinc-300 hover:bg-white/5 hover:text-white"
-                }`}
-              >
-                <Video className="w-4 h-4" />
-                <span>Live Classes</span>
-              </Link>
+              {isAuthenticated && (
+                <Link
+                  href="/live-classes"
+                  onClick={onClose}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                    isActive("/live-classes")
+                      ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
+                      : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <Video className="w-4 h-4" />
+                  <span>Live Classes</span>
+                </Link>
+              )}
 
               {isAuthenticated && (
                 <Link
@@ -183,18 +187,20 @@ export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: Mobi
                 </Link>
               )}
 
-              <Link
-                href="/notifications"
-                onClick={onClose}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                  isActive("/notifications")
-                    ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
-                    : "text-zinc-300 hover:bg-white/5 hover:text-white"
-                }`}
-              >
-                <Bell className="w-4 h-4" />
-                <span>Notifications</span>
-              </Link>
+              {isAuthenticated && (
+                <Link
+                  href="/notifications"
+                  onClick={onClose}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                    isActive("/notifications")
+                      ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
+                      : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <Bell className="w-4 h-4" />
+                  <span>Notifications</span>
+                </Link>
+              )}
 
               {isAuthenticated && (
                 <Link
