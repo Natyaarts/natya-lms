@@ -3,7 +3,7 @@ from django.urls import reverse
 from rest_framework import serializers
 
 from courses.models import Course, CourseInstructor, Enrollment, LiveBatch
-from .groups import GROUP_TYPES, is_batch_chat_member, is_batch_chat_teacher, is_team_member
+from .groups import GROUP_TYPES, admin_sender_label, is_batch_chat_member, is_batch_chat_teacher, is_team_member
 from .models import Conversation, ConversationParticipant, ConversationType, Message
 from .permissions import can_initiate_direct_conversation
 from .validators import (
@@ -63,6 +63,13 @@ class MessageSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         viewer = getattr(request, 'user', None)
         sender = data.get('sender')
+        # An admin's message shows as "<name> (Admin)" (the app shows the first name only).
+        label = admin_sender_label(instance.sender)
+        if label and sender:
+            if viewer is None or sender['id'] != viewer.id:
+                sender['first_name'] = label
+                sender['last_name'] = ''
+            return data
         if (
             viewer is not None and sender
             and instance.conversation.conversation_type in GROUP_TYPES
@@ -298,6 +305,7 @@ class AdminConversationListSerializer(serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True, default=None)
     batch_name = serializers.SerializerMethodField()
     created_by_user = UserMinimalSerializer(source='created_by', read_only=True)
+    waiting_for_reply = serializers.SerializerMethodField()
 
     class Meta:
         model = Conversation
@@ -307,8 +315,12 @@ class AdminConversationListSerializer(serializers.ModelSerializer):
             'created_by', 'created_by_user',
             'last_message_at', 'last_message_preview',
             'message_count', 'created_at', 'updated_at',
-            'participants',
+            'participants', 'waiting_for_reply',
         ]
+
+    def get_waiting_for_reply(self, obj):
+        """True when the latest message is from a student (needs the list's last_sender_is_team annotation)."""
+        return getattr(obj, 'last_sender_is_team', None) is False
 
     def get_batch_name(self, obj):
         if not obj.batch:

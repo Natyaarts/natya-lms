@@ -11,6 +11,7 @@ import {
   Loader2,
   MessageSquare,
   RotateCcw,
+  SendHorizontal,
   ShieldCheck,
   Users,
   X,
@@ -21,6 +22,7 @@ import {
   formatFileSize,
   getAdminAttachmentPresignedUrl,
   moderateAdminMessage,
+  sendAdminReply,
   type AdminConversation,
   type AdminMessage,
 } from "@/lib/adminChatApi";
@@ -55,12 +57,15 @@ export default function ChatThread({
   conversation,
   onBack,
   onToast,
+  onReplied,
 }: {
   /** The list row: shown at once while the full details load. */
   conversation: AdminConversation;
   /** Small screens: back to the list. */
   onBack: () => void;
   onToast: (message: string) => void;
+  /** After a reply is sent (the page updates the list row). */
+  onReplied?: (message: AdminMessage) => void;
 }) {
   const [conv, setConv] = useState<AdminConversation>(conversation);
   const [messages, setMessages] = useState<AdminMessage[]>([]);
@@ -73,6 +78,9 @@ export default function ChatThread({
   const [membersOpen, setMembersOpen] = useState(false);
   const [moderation, setModeration] = useState<Moderation | null>(null);
   const [openingFile, setOpeningFile] = useState<number | null>(null);
+  const [reply, setReply] = useState("");
+  const [sending, setSending] = useState(false);
+  const [replyError, setReplyError] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const membersRef = useRef<HTMLDivElement>(null);
   // How to place the scroll after the next render of the messages.
@@ -145,6 +153,24 @@ export default function ChatThread({
       onToast(errorText(e, "Could not load earlier messages."));
     } finally {
       setLoadingOlder(false);
+    }
+  };
+
+  const sendReply = async () => {
+    const text = reply.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setReplyError("");
+    try {
+      const sent = await sendAdminReply(conversation.id, text);
+      pendingScroll.current = "bottom";
+      setMessages((cur) => [...cur, sent]);
+      setReply("");
+      onReplied?.(sent);
+    } catch (e) {
+      setReplyError(errorText(e, "Could not send the reply. Please try again."));
+    } finally {
+      setSending(false);
     }
   };
 
@@ -288,10 +314,56 @@ export default function ChatThread({
         )}
       </div>
 
-      <div className="px-4 py-2.5 border-t border-white/[0.06] flex items-center gap-2 text-[11px] text-zinc-500">
-        <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span>Admin view, read only. Opening a chat is recorded in the audit log. Use the eye icon beside a message to hide it.</span>
-      </div>
+      <form
+        className="px-3 sm:px-4 pt-3 pb-2.5 border-t border-white/[0.06]"
+        onSubmit={(e) => {
+          e.preventDefault();
+          sendReply();
+        }}
+      >
+        {replyError && (
+          <p role="alert" className="mb-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
+            {replyError}
+          </p>
+        )}
+        <div className="flex items-end gap-2">
+          <textarea
+            aria-label="Reply"
+            value={reply}
+            onChange={(e) => {
+              setReply(e.target.value);
+              if (replyError) setReplyError("");
+            }}
+            onKeyDown={(e) => {
+              // Enter sends, Shift+Enter starts a new line (not while typing with a language keyboard).
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                sendReply();
+              }
+            }}
+            rows={Math.min(5, Math.max(1, reply.split("\n").length))}
+            maxLength={4000}
+            disabled={phase !== "ready"}
+            placeholder="Write a reply…"
+            className="flex-1 min-w-0 resize-none px-3.5 py-2 bg-zinc-950 border border-white/10 rounded-xl text-sm text-white leading-relaxed placeholder:text-zinc-500 focus:outline-none focus:border-[#facc15]/60 disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={!reply.trim() || sending || phase !== "ready"}
+            className="shrink-0 inline-flex items-center gap-1.5 h-[38px] px-4 rounded-xl bg-[#facc15] text-black text-sm font-semibold hover:bg-[#fde047] disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <SendHorizontal className="w-4 h-4" />}
+            Send
+          </button>
+        </div>
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-zinc-500">
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+          <span>
+            Your reply shows your name with &ldquo;(Admin)&rdquo; and everyone in the chat gets a notification. Opening a chat and
+            replying are recorded in the audit log. Use the eye icon beside a message to hide it.
+          </span>
+        </p>
+      </form>
 
       {moderation && (
         <ModerationDialog

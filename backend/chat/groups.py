@@ -28,6 +28,17 @@ def is_chat_admin(user):
     return bool(user.is_superuser or user.is_staff)
 
 
+def admin_sender_label(user):
+    """
+    How others see an admin (not a teacher or mentor) who writes in a chat:
+    their name with "(Admin)", so students know who answered.
+    """
+    if not user or not is_chat_admin(user) or user.is_teacher or user.is_mentor:
+        return None
+    name = (user.get_full_name() or "").strip()
+    return f"{name} (Admin)" if name else "Natya Admin"
+
+
 def is_team_member(user):
     """Admins, teachers and mentors (they already see student details elsewhere)."""
     return bool(

@@ -3,7 +3,7 @@ from celery import shared_task
 
 from notifications.models import DeviceToken
 from notifications.push import ExpoPushTransientError, send_expo_push_messages
-from .groups import GROUP_TYPES, is_team_member
+from .groups import GROUP_TYPES, admin_sender_label, is_team_member
 from .models import Message
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ def send_chat_push_notification(self, message_id):
     if conversation.conversation_type in GROUP_TYPES and not is_team_member(sender):
         # Classmates never see a student's username (it can be a phone number).
         sender_name = sender.get_full_name() or "Student"
+    sender_name = admin_sender_label(sender) or sender_name
     if conversation.conversation_type != 'DIRECT' and conversation.title:
         title = f"{sender_name} ({conversation.title})"
     else:

@@ -1106,6 +1106,62 @@ class AdminChatManagementTests(APITestCase):
         conv_direct = next(c for c in res.data['results'] if c['id'] == str(self.direct_conv.id))
         self.assertEqual(conv_direct['message_count'], 2)
 
+    def test_admin_can_reply_in_a_chat(self):
+        """The reply is saved as the admin, updates the chat preview, is audited, and does not add the admin as a member."""
+        self.client.force_authenticate(user=self.admin)
+        url = f'/api/chat/admin/conversations/{self.direct_conv.id}/messages/'
+        res = self.client.post(url, {'content': '  Your mentor will call you today.  '}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data['content'], 'Your mentor will call you today.')
+        self.assertEqual(res.data['sender']['id'], self.admin.id)
+        message = Message.objects.get(pk=res.data['id'])
+        self.assertEqual(message.sender, self.admin)
+        self.direct_conv.refresh_from_db()
+        self.assertEqual(self.direct_conv.last_message_preview, 'Your mentor will call you today.')
+        self.assertFalse(self.direct_conv.participants.filter(user=self.admin).exists())
+        self.assertTrue(AdminAuditLog.objects.filter(action='CHAT_ADMIN_REPLY', target_id=str(message.id)).exists())
+
+        self.assertEqual(self.client.post(url, {'content': '   '}, format='json').status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.client.post(url, {'content': 'x' * 4001}, format='json').status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_only_admins_can_use_the_admin_reply(self):
+        url = f'/api/chat/admin/conversations/{self.direct_conv.id}/messages/'
+        for user in (self.student, self.mentor, self.teacher):
+            self.client.force_authenticate(user=user)
+            self.assertEqual(self.client.post(url, {'content': 'hi'}, format='json').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Message.objects.filter(conversation=self.direct_conv).count(), 2)
+
+    def test_students_see_an_admin_reply_labelled_admin(self):
+        Message.objects.create(conversation=self.batch_conv, sender=self.admin, content='Class moved to 7 pm.')
+        self.admin.first_name, self.admin.last_name = 'Lakshmi', 'Iyer'
+        self.admin.save()
+        Message.objects.create(conversation=self.direct_conv, sender=self.admin, content='Noted.')
+        self.client.force_authenticate(user=self.student)
+        res = self.client.get(f'/api/chat/conversations/{self.direct_conv.id}/messages/')
+        admin_msg = next(m for m in res.data['results'] if m['sender']['id'] == self.admin.id)
+        self.assertEqual(admin_msg['sender']['first_name'], 'Lakshmi Iyer (Admin)')
+        # A mentor's message keeps the mentor's own name.
+        mentor_msg = next(m for m in res.data['results'] if m['sender']['id'] == self.mentor.id)
+        self.assertEqual(mentor_msg['sender']['first_name'], 'Guru')
+
+    def test_admin_list_marks_chats_waiting_for_reply(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get('/api/chat/admin/conversations/')
+        self.assertFalse(any(c['waiting_for_reply'] for c in res.data['results']))
+
+        Message.objects.create(conversation=self.batch_conv, sender=self.student, content='pls help')
+        res = self.client.get('/api/chat/admin/conversations/')
+        waiting = {c['id']: c['waiting_for_reply'] for c in res.data['results']}
+        self.assertTrue(waiting[str(self.batch_conv.id)])
+        self.assertFalse(waiting[str(self.direct_conv.id)])
+        only_waiting = self.client.get('/api/chat/admin/conversations/', {'waiting': 'true'})
+        self.assertEqual([c['id'] for c in only_waiting.data['results']], [str(self.batch_conv.id)])
+
+        # An admin reply answers it.
+        self.client.post(f'/api/chat/admin/conversations/{self.batch_conv.id}/messages/', {'content': 'On it.'}, format='json')
+        only_waiting = self.client.get('/api/chat/admin/conversations/', {'waiting': 'true'})
+        self.assertEqual(only_waiting.data['results'], [])
+
 
 class ChatRecipientsAPITests(APITestCase):
     """

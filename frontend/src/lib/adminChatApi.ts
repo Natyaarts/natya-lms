@@ -49,6 +49,8 @@ export interface AdminConversation {
   created_at: string;
   updated_at: string;
   participants: AdminConversationParticipant[];
+  /** The latest message is from a student and nobody has answered yet (list only). */
+  waiting_for_reply?: boolean;
 }
 
 export interface AdminMessage {
@@ -88,6 +90,8 @@ export interface AdminConversationFilters {
   search?: string;
   /** true: only chats with messages; false: only empty ones. */
   has_messages?: boolean;
+  /** true: only chats waiting for a reply. */
+  waiting?: boolean;
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -130,6 +134,7 @@ export async function fetchAdminConversations(
   if (filters.date_to) url.searchParams.set('date_to', filters.date_to);
   if (filters.search) url.searchParams.set('search', filters.search);
   if (filters.has_messages !== undefined) url.searchParams.set('has_messages', String(filters.has_messages));
+  if (filters.waiting) url.searchParams.set('waiting', 'true');
 
   const res = await fetch(url.toString(), {
     credentials: 'include',
@@ -212,6 +217,28 @@ export async function moderateAdminMessage(
     const errData = await res.json().catch(() => null);
     const reasonErr = errData?.reason || errData?.detail;
     throw new Error(reasonErr || `Failed to moderate message (HTTP ${res.status})`);
+  }
+
+  return res.json();
+}
+
+/** An admin replies in a chat as themselves (students see "<name> (Admin)"). */
+export async function sendAdminReply(conversationId: string, content: string): Promise<AdminMessage> {
+  const res = await fetch(`${API_BASE}/api/chat/admin/conversations/${conversationId}/messages/`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': getCsrfToken(),
+    },
+    body: JSON.stringify({ content }),
+  });
+
+  if (!res.ok) {
+    if (res.status === 429) throw new Error('Too many messages in a short time. Please wait a minute and try again.');
+    const errData = await res.json().catch(() => null);
+    const detail = Array.isArray(errData?.content) ? errData.content[0] : errData?.detail;
+    throw new Error(detail || `Could not send the reply (HTTP ${res.status})`);
   }
 
   return res.json();

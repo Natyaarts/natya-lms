@@ -47,6 +47,7 @@ const DIRECT: AdminConversation = {
   last_message_at: at(5),
   last_message_preview: "Keep your Aramandi steady",
   message_count: 4,
+  waiting_for_reply: true,
   created_at: "2026-12-01T05:00:00Z",
   updated_at: "2026-12-01T05:00:00Z",
   participants: [part(MENTOR, 1), part(STUDENT, 2)],
@@ -62,6 +63,7 @@ const GROUP: AdminConversation = {
   batch_name: "Group Batch",
   last_message_preview: "",
   message_count: 0,
+  waiting_for_reply: false,
   participants: [part(TEACHER, 3), part(STUDENT, 4), part(MENTOR, 5)],
 };
 
@@ -100,7 +102,11 @@ function mockApi() {
       ? { ...m, is_deleted: true, moderation_reason: reason, deleted_by: { id: 9, username: "natyalms" } }
       : { ...m, is_deleted: false, moderation_reason: "", deleted_by: null };
   });
-  return { list, detail, messages, moderate };
+  const ADMIN = person(9, "Lakshmi Iyer", { is_staff: true, is_superuser: true, role: "ADMIN" });
+  const reply = vi
+    .spyOn(adminChatApi, "sendAdminReply")
+    .mockImplementation(async (_id, content) => message(50, ADMIN, new Date().toISOString(), { content }));
+  return { list, detail, messages, moderate, reply };
 }
 
 const lastListCall = (spy: ReturnType<typeof mockApi>["list"]) => spy.mock.calls.at(-1)![0]!;
@@ -212,5 +218,53 @@ describe("Admin chat page", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Show this message again?" })).getByRole("button", { name: "Show again" }));
     await waitFor(() => expect(api.moderate).toHaveBeenLastCalledWith(12, "restore", ""));
     await waitFor(() => expect(within(screen.getByTestId("message-12")).queryByText("Hidden from the chat")).toBeNull());
+  });
+
+  it("replies as admin: Enter sends, Shift+Enter does not; the chat stops waiting", async () => {
+    const api = mockApi();
+    render(<AdminChatPage />);
+    const row = (await screen.findByText("Ananya Sharma & Guru Prasad")).closest("button")!;
+    expect(within(row).getByText("Waiting for reply")).toBeInTheDocument();
+    fireEvent.click(row);
+    await screen.findByTestId("message-13");
+
+    const box = screen.getByRole("textbox", { name: "Reply" });
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.change(box, { target: { value: "Your mentor will call you today." } });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    expect(api.reply).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    await waitFor(() => expect(api.reply).toHaveBeenCalledWith(DIRECT.id, "Your mentor will call you today."));
+    const sent = await screen.findByTestId("message-50");
+    expect(sent).toHaveAttribute("data-side", "right");
+    expect(within(sent).getByText("Lakshmi Iyer")).toBeInTheDocument();
+    expect(within(sent).getByText(/Admin/)).toBeInTheDocument();
+    expect(box).toHaveValue("");
+    // The list row shows the reply and is no longer waiting.
+    expect(within(row).queryByText("Waiting for reply")).toBeNull();
+    expect(within(row).getByText("Your mentor will call you today.")).toBeInTheDocument();
+  });
+
+  it("shows a send error and keeps the text", async () => {
+    const api = mockApi();
+    api.reply.mockRejectedValueOnce(new Error("Too many messages in a short time. Please wait a minute and try again."));
+    render(<AdminChatPage />);
+    fireEvent.click(await screen.findByText("Ananya Sharma & Guru Prasad"));
+    await screen.findByTestId("message-13");
+    const box = screen.getByRole("textbox", { name: "Reply" });
+    fireEvent.change(box, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Too many messages/)).toBeInTheDocument();
+    expect(box).toHaveValue("Hello");
+  });
+
+  it("can show only the chats waiting for a reply", async () => {
+    const api = mockApi();
+    render(<AdminChatPage />);
+    await screen.findByText("Ananya Sharma & Guru Prasad");
+    expect(lastListCall(api.list).waiting).toBeUndefined();
+    fireEvent.click(screen.getByRole("switch", { name: "Waiting for reply" }));
+    await waitFor(() => expect(lastListCall(api.list).waiting).toBe(true));
   });
 });

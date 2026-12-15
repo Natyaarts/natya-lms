@@ -4,7 +4,7 @@ import boto3
 from botocore.config import Config
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, F, Prefetch, Q
+from django.db.models import BooleanField, Count, ExpressionWrapper, F, OuterRef, Prefetch, Q, Subquery
 from django.http import FileResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -44,6 +44,8 @@ from .throttles import (
 )
 
 logger = logging.getLogger(__name__)
+
+ADMIN_REPLY_MAX_LENGTH = 4000
 
 
 def safe_enqueue_chat_push(message_id: int):
@@ -494,6 +496,21 @@ class StandardResultsSetPagination(PageNumberPagination):
     max_page_size = 100
 
 
+def _last_sender_is_team():
+    """Subquery: was the latest visible message in the chat written by a teacher, mentor or admin?"""
+    team = (
+        Q(sender__is_staff=True) | Q(sender__is_superuser=True)
+        | Q(sender__is_teacher=True) | Q(sender__is_mentor=True)
+    )
+    return (
+        Message.objects.filter(conversation=OuterRef('pk'), is_deleted=False)
+        .exclude(message_type=Message.MessageType.SYSTEM)
+        .order_by('-created_at', '-id')
+        .annotate(team=ExpressionWrapper(team, output_field=BooleanField()))
+        .values('team')[:1]
+    )
+
+
 class AdminConversationListView(APIView):
     """
     Admin-only endpoint listing all conversations across the platform.
@@ -512,7 +529,13 @@ class AdminConversationListView(APIView):
         ).annotate(
             # distinct: a search joins the participants, which would repeat each message once per matching person.
             message_count=Count('messages', distinct=True)
+        ).annotate(
+            last_sender_is_team=Subquery(_last_sender_is_team())
         ).order_by(F('last_message_at').desc(nulls_last=True), '-created_at')
+
+        # waiting=true: the latest message is from a student (no teacher, mentor or admin answered yet).
+        if (request.query_params.get('waiting') or '').strip().lower() in ('true', '1', 'yes'):
+            qs = qs.filter(last_sender_is_team=False)
 
         # has_messages=true: only chats with at least one message; false: only empty ones.
         has_messages = (request.query_params.get('has_messages') or '').strip().lower()
@@ -591,7 +614,8 @@ class AdminConversationDetailView(APIView):
         conversation = get_object_or_404(
             Conversation.objects.select_related('course', 'batch', 'created_by')
             .prefetch_related('participants__user')
-            .annotate(message_count=Count('messages')),
+            .annotate(message_count=Count('messages', distinct=True))
+            .annotate(last_sender_is_team=Subquery(_last_sender_is_team())),
             id=conversation_id
         )
 
@@ -634,6 +658,48 @@ class AdminConversationMessagesView(APIView):
         page = paginator.paginate_queryset(qs, request)
         serializer = AdminMessageSerializer(page, many=True, context={'request': request})
         return paginator.get_paginated_response(serializer.data)
+
+    def get_throttles(self):
+        if self.request.method == 'POST':
+            return [ChatMessageRateThrottle()]
+        return super().get_throttles()
+
+    def post(self, request, conversation_id):
+        """
+        An admin replies in the chat as themselves. Students see the sender as
+        "<name> (Admin)", members get the usual chat notification, and the
+        reply is recorded in the audit log. The admin is not added as a member.
+        """
+        conversation = get_object_or_404(Conversation, id=conversation_id)
+        content = (request.data.get('content') or '').strip()
+        if not content:
+            return Response({'content': ['Write a message first.']}, status=status.HTTP_400_BAD_REQUEST)
+        if len(content) > ADMIN_REPLY_MAX_LENGTH:
+            return Response(
+                {'content': [f'Keep the message under {ADMIN_REPLY_MAX_LENGTH:,} characters.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            sync_batch_conversation(conversation)
+            message = Message.objects.create(conversation=conversation, sender=request.user, content=content)
+            conversation.last_message_at = message.created_at
+            conversation.last_message_preview = content[:200]
+            conversation.save(update_fields=['last_message_at', 'last_message_preview'])
+            AdminAuditLog.record(
+                actor=request.user,
+                action='CHAT_ADMIN_REPLY',
+                target_type='Message',
+                target_id=str(message.id),
+                description=f"Admin {request.user.username} replied in conversation {conversation.id}",
+                metadata={
+                    'conversation_id': str(conversation.id),
+                    'conversation_type': conversation.conversation_type,
+                },
+            )
+            safe_enqueue_chat_push(message.id)
+
+        return Response(AdminMessageSerializer(message, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
 
 class AdminMessageModerateView(APIView):

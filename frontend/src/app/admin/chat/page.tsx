@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle, Loader2, MessageSquare, MessagesSquare, RefreshCw, Search, X } from "lucide-react";
-import { fetchAdminConversations, type AdminConversation } from "@/lib/adminChatApi";
+import { CheckCircle, Clock, Loader2, MessageSquare, MessagesSquare, RefreshCw, Search, X } from "lucide-react";
+import { fetchAdminConversations, type AdminConversation, type AdminMessage } from "@/lib/adminChatApi";
 import { CHAT_TYPE_OPTIONS, conversationMeta, conversationName, listTime, type ChatType } from "@/lib/adminChat";
 import { ChoiceChips } from "@/components/admin/FilterPill";
 import { ChatAvatar } from "@/components/admin/chat/ChatBits";
@@ -10,11 +10,11 @@ import ChatThread from "@/components/admin/chat/ChatThread";
 
 const PAGE_SIZE = 30;
 
-type ListFilters = { search: string; type: "ALL" | ChatType; hideEmpty: boolean };
+type ListFilters = { search: string; type: "ALL" | ChatType; hideEmpty: boolean; waitingOnly: boolean };
 
 export default function AdminChatPage() {
   const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<ListFilters>({ search: "", type: "ALL", hideEmpty: true });
+  const [filters, setFilters] = useState<ListFilters>({ search: "", type: "ALL", hideEmpty: true, waitingOnly: false });
   const [reloadKey, setReloadKey] = useState(0);
   const [rows, setRows] = useState<AdminConversation[]>([]);
   const [count, setCount] = useState<number | null>(null);
@@ -48,6 +48,7 @@ export default function AdminChatPage() {
       search: filters.search || undefined,
       type: filters.type,
       has_messages: filters.hideEmpty ? true : undefined,
+      waiting: filters.waitingOnly || undefined,
     }).then(
       (data) => {
         if (mine !== seq.current) return;
@@ -82,6 +83,7 @@ export default function AdminChatPage() {
         search: filters.search || undefined,
         type: filters.type,
         has_messages: filters.hideEmpty ? true : undefined,
+        waiting: filters.waitingOnly || undefined,
       });
       if (mine !== seq.current) return;
       setRows((cur) => [...cur, ...data.results.filter((r) => !cur.some((c) => c.id === r.id))]);
@@ -98,6 +100,20 @@ export default function AdminChatPage() {
   const clearSearch = () => {
     setQuery("");
     setFilters((f) => ({ ...f, search: "" }));
+  };
+
+  // After an admin reply: the row shows it as the latest message and is no longer waiting.
+  const markReplied = (m: AdminMessage) => {
+    const update = (c: AdminConversation): AdminConversation =>
+      c.id === m.conversation
+        ? { ...c, last_message_at: m.created_at, last_message_preview: m.content, message_count: c.message_count + 1, waiting_for_reply: false }
+        : c;
+    setRows((cur) => {
+      const next = cur.map(update);
+      const i = next.findIndex((c) => c.id === m.conversation);
+      return i > 0 ? [next[i], ...next.slice(0, i), ...next.slice(i + 1)] : next;
+    });
+    setSelected((cur) => (cur ? update(cur) : cur));
   };
 
   const showEmptyChats = () => setFilters((f) => ({ ...f, hideEmpty: false }));
@@ -162,27 +178,22 @@ export default function AdminChatPage() {
               value={filters.type}
               onChange={(v) => setFilters((f) => ({ ...f, type: v as ListFilters["type"] }))}
             />
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap text-xs">
               <span className="text-zinc-500" data-testid="chat-count">
                 {count === null ? "Loading…" : `${count.toLocaleString("en-IN")} chat${count === 1 ? "" : "s"}`}
               </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={filters.hideEmpty}
-                onClick={() => setFilters((f) => ({ ...f, hideEmpty: !f.hideEmpty }))}
-                className="inline-flex items-center gap-2 text-zinc-400 hover:text-zinc-200"
-              >
-                Hide empty chats
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-4 w-7 rounded-full border transition-colors ${
-                    filters.hideEmpty ? "bg-emerald-500/80 border-emerald-400/50" : "bg-zinc-700 border-white/10"
-                  }`}
-                >
-                  <span className={`absolute top-px h-3 w-3 rounded-full bg-white shadow transition-all ${filters.hideEmpty ? "left-[13px]" : "left-px"}`} />
-                </span>
-              </button>
+              <span className="flex items-center gap-3 ml-auto">
+                <ToggleSwitch
+                  label="Waiting for reply"
+                  on={filters.waitingOnly}
+                  onToggle={() => setFilters((f) => ({ ...f, waitingOnly: !f.waitingOnly }))}
+                />
+                <ToggleSwitch
+                  label="Hide empty chats"
+                  on={filters.hideEmpty}
+                  onToggle={() => setFilters((f) => ({ ...f, hideEmpty: !f.hideEmpty }))}
+                />
+              </span>
             </div>
           </div>
 
@@ -219,7 +230,9 @@ export default function AdminChatPage() {
                 <p className="text-xs text-zinc-500">
                   {filters.search
                     ? "Nothing matches this search."
-                    : filters.hideEmpty
+                    : filters.waitingOnly
+                      ? "No student is waiting for a reply."
+                      : filters.hideEmpty
                       ? "No chat of this kind has messages yet. Empty chats are hidden."
                       : "There are no chats of this kind yet."}
                 </p>
@@ -229,7 +242,16 @@ export default function AdminChatPage() {
                       Clear search
                     </button>
                   )}
-                  {filters.hideEmpty && (
+                  {filters.waitingOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setFilters((f) => ({ ...f, waitingOnly: false }))}
+                      className="px-3 py-1.5 rounded-lg border border-white/10 text-xs text-zinc-200 hover:bg-white/5"
+                    >
+                      Show all chats
+                    </button>
+                  )}
+                  {filters.hideEmpty && !filters.waitingOnly && (
                     <button type="button" onClick={showEmptyChats} className="px-3 py-1.5 rounded-lg border border-white/10 text-xs text-zinc-200 hover:bg-white/5">
                       Show empty chats too
                     </button>
@@ -262,6 +284,11 @@ export default function AdminChatPage() {
                             <span className={`flex-1 truncate text-xs ${c.last_message_preview ? "text-zinc-400" : "text-zinc-600 italic"}`}>
                               {c.last_message_preview || "No messages yet"}
                             </span>
+                            {c.waiting_for_reply && (
+                              <span className="shrink-0 inline-flex items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-px text-[10px] font-semibold text-amber-300">
+                                <Clock className="w-3 h-3" aria-hidden="true" /> Waiting for reply
+                              </span>
+                            )}
                             {c.message_count > 0 && (
                               <span
                                 className="shrink-0 min-w-[20px] text-center rounded-full bg-white/[0.06] px-1.5 text-[10px] font-semibold text-zinc-400"
@@ -301,6 +328,7 @@ export default function AdminChatPage() {
               conversation={selected}
               onBack={() => setSelected(null)}
               onToast={setToast}
+              onReplied={markReplied}
             />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-10 gap-3 bg-zinc-950/60">
@@ -316,5 +344,27 @@ export default function AdminChatPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+function ToggleSwitch({ label, on, onToggle }: { label: string; on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={onToggle}
+      className="inline-flex items-center gap-2 text-zinc-400 hover:text-zinc-200 whitespace-nowrap"
+    >
+      {label}
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-4 w-7 rounded-full border transition-colors ${
+          on ? "bg-emerald-500/80 border-emerald-400/50" : "bg-zinc-700 border-white/10"
+        }`}
+      >
+        <span className={`absolute top-px h-3 w-3 rounded-full bg-white shadow transition-all ${on ? "left-[13px]" : "left-px"}`} />
+      </span>
+    </button>
   );
 }
