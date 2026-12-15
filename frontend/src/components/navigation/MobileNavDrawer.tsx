@@ -10,6 +10,7 @@ import {
   Package,
   Compass,
   Video,
+  Clapperboard,
   Bell,
   User as UserIcon,
   ShoppingBag,
@@ -154,6 +155,19 @@ export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: Mobi
               >
                 <Package className="w-4 h-4" />
                 <span>Course Bundles</span>
+              </Link>
+
+              <Link
+                href="/moments"
+                onClick={onClose}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                  isActive("/moments")
+                    ? "bg-[#facc15]/15 text-[#facc15] font-semibold"
+                    : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <Clapperboard className="w-4 h-4" />
+                <span>Natya Moments</span>
               </Link>
 
               {isAuthenticated && (

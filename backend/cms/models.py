@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 class HeroSection(models.Model):
@@ -34,3 +35,70 @@ class Feature(models.Model):
 
     def __str__(self):
         return self.title
+
+
+# ---------------------------------------------------------------------------
+# Natya Moments: short vertical videos that everyone can watch on the website
+# and in the app. Only admins upload them (browser -> S3); signed-in people
+# can like and comment; admins can delete comments and turn comments off.
+# Videos are never deleted from S3: deleting a moment only hides it.
+# ---------------------------------------------------------------------------
+
+class Moment(models.Model):
+    title = models.CharField(max_length=120, blank=True, default='')
+    caption = models.TextField(max_length=1000, blank=True, default='')
+    # The S3 key of the video (uploaded straight from the admin's browser).
+    video = models.FileField(upload_to='moments/', max_length=300)
+    video_size = models.BigIntegerField(default=0)
+    is_published = models.BooleanField(default=True, help_text="Shown to everyone when on.")
+    comments_enabled = models.BooleanField(default=True, help_text="Off hides the comments and stops new ones.")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='moments_created',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return self.title or f"Moment #{self.pk}"
+
+
+class MomentLike(models.Model):
+    moment = models.ForeignKey(Moment, on_delete=models.CASCADE, related_name='likes')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='moment_likes')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['moment', 'user'], name='unique_moment_like')]
+
+
+class MomentComment(models.Model):
+    moment = models.ForeignKey(Moment, on_delete=models.CASCADE, related_name='comments')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='moment_comments')
+    text = models.TextField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    # Admins delete comments; the row is kept (hidden) for the record.
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['moment', 'deleted_at', '-created_at'], name='moment_comment_list_idx')]
+
+
+class MomentCommentReport(models.Model):
+    """Someone flagged a comment for the admins to look at."""
+    comment = models.ForeignKey(MomentComment, on_delete=models.CASCADE, related_name='reports')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['comment', 'user'], name='unique_moment_comment_report')]

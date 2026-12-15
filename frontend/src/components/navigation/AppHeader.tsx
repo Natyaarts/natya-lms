@@ -41,6 +41,7 @@ export default function AppHeader() {
   const navLinks = [
     { name: "Explore", href: "/courses" },
     { name: "Bundles", href: "/bundles" },
+    { name: "Moments", href: "/moments" },
     // Only signed-in people have their own learning, classes, exams and messages.
     ...(isAuthenticated
       ? [

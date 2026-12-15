@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import HeroSection, Feature
+from .models import HeroSection, Feature, Moment, MomentComment
 
 @admin.register(HeroSection)
 class HeroSectionAdmin(admin.ModelAdmin):
@@ -15,3 +15,18 @@ class HeroSectionAdmin(admin.ModelAdmin):
 class FeatureAdmin(admin.ModelAdmin):
     list_display = ('title', 'order')
     ordering = ('order',)
+
+
+@admin.register(Moment)
+class MomentAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'is_published', 'comments_enabled', 'created_at', 'deleted_at')
+    list_filter = ('is_published', 'comments_enabled')
+    search_fields = ('title', 'caption')
+    raw_id_fields = ('created_by', 'deleted_by')
+
+
+@admin.register(MomentComment)
+class MomentCommentAdmin(admin.ModelAdmin):
+    list_display = ('id', 'moment', 'user', 'created_at', 'deleted_at')
+    search_fields = ('text',)
+    raw_id_fields = ('moment', 'user', 'deleted_by')

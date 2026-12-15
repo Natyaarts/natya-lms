@@ -138,6 +138,9 @@ export default function Home() {
           </Link>
 
           <div className="flex items-center gap-2 sm:gap-4 z-50">
+            <Link href="/moments" className="hidden md:flex items-center whitespace-nowrap px-5 py-2 text-white/80 text-sm font-bold uppercase tracking-widest rounded-full hover:text-white hover:bg-white/10 transition-all duration-300">
+              Moments
+            </Link>
             {isLoggedIn ? (
               <Link href="/dashboard" className="relative group whitespace-nowrap px-5 sm:px-8 py-2 sm:py-3 overflow-hidden rounded-full bg-[#facc15] text-black text-xs sm:text-sm font-bold uppercase tracking-[0.2em] transition-all hover:scale-105 hover:shadow-[0_0_40px_rgba(250,204,21,0.6)]">
                 <span className="relative z-10">Dashboard</span>
