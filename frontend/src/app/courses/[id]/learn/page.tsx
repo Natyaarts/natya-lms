@@ -9,9 +9,10 @@ import {
   FileText, RotateCcw, Award
 } from "lucide-react";
 import WebVideoPlayer from "@/components/player/WebVideoPlayer";
-import { hasCourseWork } from "@/lib/myCourse";
+import { hasCourseWork, isLiveCourse } from "@/lib/myCourse";
 import { materialsOf } from "@/lib/materials";
 import { MaterialList } from "@/components/materials/ModuleMaterials";
+import LessonCompletePanel from "@/components/learn/LessonCompletePanel";
 
 // Phase 4.3: assessment status -> badge label/color + CTA label/href,
 // reusing the exact status values ModuleSerializer.get_assessments
@@ -77,6 +78,11 @@ export default function CourseLearnPage() {
 
   // Lesson Progress State and Refs
   const [savedProgressPosition, setSavedProgressPosition] = useState<number>(0);
+  // The video the student has just watched to the end (the server decides),
+  // and the part to play again after a wrong answer.
+  const [watchedLessonId, setWatchedLessonId] = useState<number | null>(null);
+  const [playFrom, setPlayFrom] = useState<{ seconds: number } | null>(null);
+  const playerBoxRef = useRef<HTMLDivElement>(null);
   const lastSavedTime = useRef<number>(0);
   const activeLessonIdRef = useRef<number | null>(null);
 
@@ -151,6 +157,9 @@ export default function CourseLearnPage() {
       if (res.ok) {
         // Update lastSavedTime only after a successful save
         lastSavedTime.current = finalPosition;
+        const saved = await res.json().catch(() => null);
+        if (saved?.watched && activeLessonIdRef.current === lessonId) setWatchedLessonId(lessonId);
+        return saved;
       }
     } catch (err) {
       console.error("Failed to save progress:", err);
@@ -166,6 +175,7 @@ export default function CourseLearnPage() {
 
     // Reset temporary states
     setSavedProgressPosition(0);
+    setPlayFrom(null);
     lastSavedTime.current = 0;
 
     const fetchProgress = async () => {
@@ -366,6 +376,8 @@ export default function CourseLearnPage() {
   });
   const activeFlatIndex = flatLessons.findIndex(f => f.lesson.id === activeLesson?.id);
   const activeFlatEntry = activeFlatIndex >= 0 ? flatLessons[activeFlatIndex] : null;
+  const showsProgress = !isLiveCourse(course) && typeof course.completion_percentage === "number";
+  const completedLessons = flatLessons.filter(f => f.lesson.is_completed).length;
   const prevEntry = activeFlatIndex > 0 ? flatLessons[activeFlatIndex - 1] : null;
   const nextEntry = activeFlatIndex >= 0 && activeFlatIndex < flatLessons.length - 1 ? flatLessons[activeFlatIndex + 1] : null;
 
@@ -384,7 +396,9 @@ export default function CourseLearnPage() {
           <h2 className="font-bold text-lg leading-tight tracking-tight">{course.title}</h2>
           {flatLessons.length > 0 && (
             <p className="text-xs text-zinc-500 mt-1.5 font-medium">
-              {flatLessons.length} lesson{flatLessons.length !== 1 ? 's' : ''}
+              {showsProgress && `${completedLessons} of `}
+              {flatLessons.length} {showsProgress ? 'video' : 'lesson'}{flatLessons.length !== 1 ? 's' : ''}
+              {showsProgress && ' completed'}
             </p>
           )}
           {/* Phase 4.5: real, backend-derived course completion -- null
@@ -447,16 +461,16 @@ export default function CourseLearnPage() {
                           : 'text-zinc-300 hover:bg-white/5 hover:translate-x-0.5'
                         }`}
                     >
-                      <span className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold transition-colors ${isActive
-                          ? 'bg-[#facc15] text-black'
-                          : lesson.is_completed
-                            ? 'bg-green-500/20 text-green-400'
+                      <span className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold transition-colors ${lesson.is_completed
+                          ? 'bg-green-500 text-black'
+                          : isActive
+                            ? 'bg-[#facc15] text-black'
                             : 'bg-white/5 text-zinc-500'
                         }`}>
-                        {isActive ? (
+                        {lesson.is_completed ? (
+                          <Check className="w-3.5 h-3.5" strokeWidth={3} role="img" aria-label="Completed" />
+                        ) : isActive ? (
                           <Play className="w-2.5 h-2.5 fill-black ml-0.5" />
-                        ) : lesson.is_completed ? (
-                          <Check className="w-3 h-3" />
                         ) : (
                           lIdx + 1
                         )}
@@ -581,7 +595,7 @@ export default function CourseLearnPage() {
           ) : playbackAuth?.video_url ? (
             <div className="w-full flex flex-col relative">
 
-              <div className="relative bg-black md:p-6 md:pb-3">
+              <div ref={playerBoxRef} className="relative bg-black md:p-6 md:pb-3">
                 {/* Ambient glow behind the player frame */}
                 <div className="hidden md:block absolute inset-6 bg-[#facc15]/5 blur-[80px] rounded-full pointer-events-none" />
 
@@ -595,11 +609,10 @@ export default function CourseLearnPage() {
                   downloadEnabled={playbackAuth.protection?.download_enabled ?? false}
                   expiresIn={playbackAuth.expires_in}
                   onRefreshUrls={handleRefreshPlaybackUrls}
-                  onSaveProgress={(pos, dur, comp) => saveProgress(activeLesson.id, pos, dur, comp)}
-                  onEnded={() => {
-                    if (activeLesson?.id) {
-                      saveProgress(activeLesson.id, activeLesson.video_duration || 0, activeLesson.video_duration || 0, true).then(refreshCourseProgress);
-                    }
+                  playFrom={playFrom}
+                  onSaveProgress={async (pos, dur, comp) => {
+                    const saved = await saveProgress(activeLesson.id, pos, dur, comp);
+                    if (comp && saved?.completed) refreshCourseProgress();
                   }}
                 />
               </div>
@@ -615,6 +628,21 @@ export default function CourseLearnPage() {
                 <h1 className="text-2xl md:text-3xl font-bold mb-4 tracking-tight">{activeLesson.title}</h1>
                 {activeLesson.description && (
                   <p className="text-zinc-400 leading-relaxed whitespace-pre-line text-base md:text-lg">{activeLesson.description}</p>
+                )}
+
+                {!isLiveCourse(course) && (
+                  <LessonCompletePanel
+                    key={activeLesson.id}
+                    lessonId={activeLesson.id}
+                    completed={!!activeFlatEntry?.lesson.is_completed}
+                    watched={watchedLessonId === activeLesson.id}
+                    courseCompleted={!!course.is_completed}
+                    onCompleted={refreshCourseProgress}
+                    onWatchAgain={(seconds) => {
+                      setPlayFrom({ seconds });
+                      playerBoxRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                    }}
+                  />
                 )}
 
                 {/* Previous / Next lesson navigation */}

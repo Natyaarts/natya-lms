@@ -575,10 +575,11 @@ class LessonProgressSerializer(serializers.ModelSerializer):
             'video_duration',
             'progress_percentage',
             'completed',
+            'watched',
             'updated_at',
             'completed_at'
         ]
-        read_only_fields = ['id', 'lesson', 'progress_percentage', 'updated_at', 'completed_at']
+        read_only_fields = ['id', 'lesson', 'progress_percentage', 'watched', 'updated_at', 'completed_at']
 
 
 class LiveClassReportSerializer(serializers.ModelSerializer):

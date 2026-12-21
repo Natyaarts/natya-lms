@@ -52,6 +52,8 @@ export interface WebVideoPlayerProps {
   savedProgressPosition?: number;
   onSaveProgress?: (position: number, duration: number, completed: boolean) => Promise<void> | void;
   onEnded?: () => void;
+  /** Jump to this second and play. A new object repeats the jump, also to the same second. */
+  playFrom?: { seconds: number } | null;
   watermark?: WatermarkConfig;
   downloadEnabled?: boolean;
   expiresIn?: number;
@@ -112,6 +114,7 @@ export default function WebVideoPlayer({
   savedProgressPosition = 0,
   onSaveProgress,
   onEnded,
+  playFrom,
   watermark,
   downloadEnabled = false,
   expiresIn = 900,
@@ -414,6 +417,15 @@ export default function WebVideoPlayer({
       setProgressPercent((safeTime / dur) * 100);
     }
   };
+
+  useEffect(() => {
+    if (!playFrom || !videoRef.current) return;
+    hasAppliedInitialSeekRef.current = true;
+    seekTo(playFrom.seconds);
+    videoRef.current.play()?.catch(() => { });
+    // Runs only when a jump is asked for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playFrom]);
 
   const seekRelative = (deltaSeconds: number) => {
     if (!videoRef.current) return;

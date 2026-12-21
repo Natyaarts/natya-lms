@@ -517,8 +517,8 @@ class DashboardAuthoritativeProgressTests(APITestCase):
         required assessment was never passed. The authoritative field
         must not -- this course has a single module that is only
         half-done (lesson complete, assessment not), so course-level
-        completion_percentage is 0 (that module isn't complete yet), a
-        stark, unmistakable contrast with the legacy field's 100."""
+        completion_percentage is 50 (it counts videos and tests, not whole
+        modules), against the legacy field's 100."""
         LessonProgress.objects.create(user=self.student, lesson=self.lesson, completed=True, video_duration=10, last_watched_position=10)
         entry = self._my_course_entry()
 
@@ -527,7 +527,7 @@ class DashboardAuthoritativeProgressTests(APITestCase):
         # The authoritative field -- what the dashboard now actually
         # displays -- correctly reflects the unpassed assessment: the
         # course's one module isn't complete, so the course isn't either.
-        self.assertEqual(entry['completion_percentage'], 0)
+        self.assertEqual(entry['completion_percentage'], 50)
         self.assertFalse(entry['is_completed'])
 
         # The module-level breakdown (visible on the learning page) shows

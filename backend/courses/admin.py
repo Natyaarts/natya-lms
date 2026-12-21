@@ -537,3 +537,21 @@ class ZoomIdentityLinkAdmin(admin.ModelAdmin):
     search_fields = ('zoom_account_id', 'student__username')
     raw_id_fields = ('student', 'created_by', 'source_live_class')
     readonly_fields = ('zoom_account_id', 'created_by', 'source_live_class', 'created_at', 'updated_at')
+
+
+from .models import LessonQuestion, LessonQuestionOption
+
+
+class LessonQuestionOptionInline(admin.TabularInline):
+    model = LessonQuestionOption
+    extra = 0
+
+
+@admin.register(LessonQuestion)
+class LessonQuestionAdmin(admin.ModelAdmin):
+    """Usually edited on the website (Admin > course > Questions on a video)."""
+    list_display = ('id', 'lesson', 'text', 'order')
+    list_filter = ('lesson__module__course',)
+    search_fields = ('text', 'lesson__title')
+    raw_id_fields = ('lesson',)
+    inlines = [LessonQuestionOptionInline]

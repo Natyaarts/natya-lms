@@ -35,6 +35,11 @@ Completion rule (see the Phase 4.5 report for the full reasoning):
 """
 
 
+def _percent(completed, total):
+    """Whole percent, and never 100 while something is still open."""
+    return 100 if completed >= total else min(99, round(completed / total * 100))
+
+
 def compute_module_completion(lessons_data, assessments_data):
     """
     lessons_data: the module's already-serialized lesson dicts, each with
@@ -65,7 +70,7 @@ def compute_module_completion(lessons_data, assessments_data):
     )
     return {
         "is_completed": completed == total,
-        "completion_percentage": round(completed / total * 100),
+        "completion_percentage": _percent(completed, total),
         "completed_item_count": completed,
         "total_item_count": total,
     }
@@ -90,9 +95,13 @@ def compute_course_completion(modules_completion):
         }
 
     completed = sum(1 for module in modules_completion if module.get("is_completed"))
+    # The percentage counts videos and tests, not whole modules: a course with
+    # one module of ten videos moves 10% per video instead of 0% until the end.
+    done_items = sum(module.get("completed_item_count") or 0 for module in modules_completion)
+    all_items = sum(module.get("total_item_count") or 0 for module in modules_completion)
     return {
         "is_completed": completed == total,
-        "completion_percentage": round(completed / total * 100),
+        "completion_percentage": 100 if completed == total else _percent(done_items, all_items),
         "completed_module_count": completed,
         "total_module_count": total,
     }

@@ -7,6 +7,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import CourseAccessSwitch, { type CourseAccessState } from "@/components/admin/CourseAccessSwitch";
 import { MaterialManager, materialInputId } from "@/components/materials/ModuleMaterials";
 import { materialsOf, type Material } from "@/lib/materials";
+import LessonQuestionsEditor from "@/components/admin/LessonQuestionsEditor";
+import { listQuestions, type AdminQuestion } from "@/lib/lessonQuestions";
+import { ListChecks } from "lucide-react";
 import CourseInstructorBox, { type CandidatesStatus, type CourseInstructorRow, type InstructorGroup, type StaffCandidate } from "@/components/admin/CourseInstructorBox";
 import { 
   ChevronUp, 
@@ -151,6 +154,23 @@ export default function CourseManager() {
   // State for Audio Track management (manual multilingual audio upload)
   const [audioManagerLessonId, setAudioManagerLessonId] = useState<number | null>(null);
   const [showAddAudioForm, setShowAddAudioForm] = useState(false);
+
+  // Questions students answer to complete a video (recorded courses only).
+  // null until loaded.
+  const [lessonQuestions, setLessonQuestions] = useState<AdminQuestion[] | null>(null);
+  const [questionsLessonId, setQuestionsLessonId] = useState<number | null>(null);
+  const isRecordedCourse = course?.course_type === "RECORDED";
+  useEffect(() => {
+    if (!isRecordedCourse || !course?.id) return;
+    let stop = false;
+    listQuestions(course.id).then(
+      (rows) => !stop && setLessonQuestions(rows),
+      (e) => console.error("Could not load the video questions:", e),
+    );
+    return () => {
+      stop = true;
+    };
+  }, [isRecordedCourse, course?.id]);
   const [newAudioLangCode, setNewAudioLangCode] = useState("");
   const [newAudioFile, setNewAudioFile] = useState<File | null>(null);
   const [audioUploadLoading, setAudioUploadLoading] = useState(false);
@@ -1558,6 +1578,19 @@ export default function CourseManager() {
                                   <span>Audio</span>
                                 </button>
 
+                                {isRecordedCourse && lessonQuestions && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuestionsLessonId(questionsLessonId === lesson.id ? null : lesson.id)}
+                                    aria-expanded={questionsLessonId === lesson.id}
+                                    className="px-2.5 py-1.5 text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 hover:text-white rounded-lg border border-white/10 hover:border-white/20 transition-all flex items-center gap-1.5 shadow-sm"
+                                    title="Questions students answer to complete this video"
+                                  >
+                                    <ListChecks className="w-3.5 h-3.5 text-zinc-400" />
+                                    <span>Questions ({lessonQuestions.filter((q) => q.lesson === lesson.id).length})</span>
+                                  </button>
+                                )}
+
                                 {/* Delete Button */}
                                 <button
                                   type="button"
@@ -1569,6 +1602,15 @@ export default function CourseManager() {
                                 </button>
                               </div>
                             </div>
+
+                          {questionsLessonId === lesson.id && lessonQuestions && (
+                            <LessonQuestionsEditor
+                              lessonId={lesson.id}
+                              lessonTitle={lesson.title}
+                              questions={lessonQuestions.filter((q) => q.lesson === lesson.id)}
+                              onChange={(list) => setLessonQuestions((all) => [...(all || []).filter((q) => q.lesson !== lesson.id), ...list])}
+                            />
+                          )}
 
                           {/* Audio Track Manager Panel */}
                           <AnimatePresence>

@@ -5,6 +5,7 @@ from .historical_recording_views import (
     HistoricalRecordingPlaybackView,
     HistoricalRecordingSubtitleView,
 )
+from .lesson_question_views import LessonAnswerView, LessonCompleteView, LessonQuestionViewSet, LessonQuestionsView
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
@@ -45,6 +46,8 @@ router.register(r'assignments', AssignmentViewSet, basename='assignment')
 router.register(r'assignment-submissions', AssignmentSubmissionViewSet, basename='assignment-submission')
 # Study materials inside modules -- see ModuleMaterialViewSet.
 router.register(r'materials', ModuleMaterialViewSet, basename='module-material')
+# Questions on recorded-course videos -- see lesson_question_views.
+router.register(r'lesson-questions', LessonQuestionViewSet, basename='lesson-question')
 router.register(r'', CourseViewSet, basename='course')
 
 urlpatterns = [
@@ -73,5 +76,8 @@ urlpatterns = [
     path('historical-recordings/files/<int:file_id>/playback/', HistoricalRecordingPlaybackView.as_view(), name='historical-recordings-playback'),
     path('historical-recordings/files/<int:file_id>/subtitles/', HistoricalRecordingSubtitleView.as_view(), name='historical-recordings-subtitles'),
     path('<int:course_id>/historical-recordings/', HistoricalRecordingSessionListView.as_view(), name='historical-recordings'),
+    path('lessons/<int:pk>/questions/', LessonQuestionsView.as_view(), name='lesson-questions'),
+    path('lessons/<int:pk>/questions/<int:question_id>/answer/', LessonAnswerView.as_view(), name='lesson-question-answer'),
+    path('lessons/<int:pk>/complete/', LessonCompleteView.as_view(), name='lesson-complete'),
     path('', include(router.urls)),
 ]

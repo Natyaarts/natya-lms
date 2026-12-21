@@ -957,6 +957,7 @@ class VideoLessonViewSet(viewsets.ModelViewSet):
                     "video_duration": 0.0,
                     "progress_percentage": 0.0,
                     "completed": False,
+                    "watched": False,
                     "updated_at": None,
                     "completed_at": None
                 })
@@ -999,10 +1000,18 @@ class VideoLessonViewSet(viewsets.ModelViewSet):
                 # If duration decreased or was set, clamp the existing position
                 progress_obj.last_watched_position = current_duration
 
-            # Completion logic
+            from .services.lesson_questions import has_open_questions, reached_end
+            if reached_end(progress_obj.last_watched_position, progress_obj.video_duration):
+                progress_obj.watched = True
+
+            # Completion logic. A recorded video with questions is completed by
+            # answering them (services/lesson_questions.py), never from here.
+            needs_questions = False
             if completed_input is not None:
                 completed_val = bool(completed_input)
-                if completed_val:
+                if completed_val and not progress_obj.completed:
+                    needs_questions = has_open_questions(lesson, user)
+                if completed_val and not needs_questions:
                     if not progress_obj.completed:
                         progress_obj.completed = True
                         progress_obj.completed_at = timezone.now()
@@ -1026,7 +1035,7 @@ class VideoLessonViewSet(viewsets.ModelViewSet):
                 maybe_issue_certificate_and_notify(lesson.module.course, user)
 
             serializer = LessonProgressSerializer(progress_obj)
-            return Response(serializer.data)
+            return Response({**serializer.data, 'needs_questions': needs_questions})
 
     @action(detail=True, methods=['get'], url_path='playback-auth', permission_classes=[permissions.IsAuthenticated])
     def playback_auth(self, request, pk=None):

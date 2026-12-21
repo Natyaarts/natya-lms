@@ -320,6 +320,10 @@ class LessonProgress(models.Model):
     last_watched_position = models.FloatField(default=0.0, help_text="Latest playback position in seconds")
     video_duration = models.FloatField(default=0.0, help_text="Total lesson video duration in seconds")
     completed = models.BooleanField(default=False)
+    watched = models.BooleanField(
+        default=False, db_default=False,
+        help_text="The student has reached the end of the video at least once (going back later does not undo it).",
+    )
 
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -339,6 +343,56 @@ class LessonProgress(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.lesson.title} ({self.progress_percentage:.1f}%)"
+
+
+class LessonQuestion(models.Model):
+    """
+    A question about one recorded-course video. The student must answer all of a
+    video's questions correctly to complete it (courses/services/lesson_questions.py).
+    """
+    lesson = models.ForeignKey(VideoLesson, related_name='questions', on_delete=models.CASCADE)
+    text = models.TextField()
+    hint = models.TextField(blank=True, help_text="Shown to the student after a wrong answer.")
+    watch_from = models.PositiveIntegerField(null=True, blank=True, help_text="Part of the video to watch again after a wrong answer: start, in seconds.")
+    watch_to = models.PositiveIntegerField(null=True, blank=True, help_text="End of that part, in seconds.")
+    order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.text[:80]
+
+
+class LessonQuestionOption(models.Model):
+    """One answer to choose from. is_correct is never sent to students."""
+    question = models.ForeignKey(LessonQuestion, related_name='options', on_delete=models.CASCADE)
+    text = models.CharField(max_length=500)
+    is_correct = models.BooleanField(default=False)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.text[:80]
+
+
+class LessonQuestionAnswer(models.Model):
+    """A student's latest answer to a question, and how often they got it wrong."""
+    question = models.ForeignKey(LessonQuestion, related_name='student_answers', on_delete=models.CASCADE)
+    student = models.ForeignKey(User, related_name='lesson_question_answers', on_delete=models.CASCADE)
+    selected = models.JSONField(default=list, help_text="Ids of the chosen options.")
+    is_correct = models.BooleanField(default=False)
+    wrong_tries = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['question', 'student'], name='unique_lesson_question_answer'),
+        ]
 
 
 class RecurrenceRule(models.Model):
