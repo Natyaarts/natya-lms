@@ -2,13 +2,16 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import LandingPageView, AdminHeroSectionViewSet, AdminFeatureViewSet
 from . import moment_views as mv
+from .app_banners import AdminAppBannerViewSet, AppBannersView
 
 router = DefaultRouter()
 router.register(r'hero-admin', AdminHeroSectionViewSet, basename='hero-admin')
 router.register(r'features-admin', AdminFeatureViewSet, basename='features-admin')
+router.register(r'app-banners-admin', AdminAppBannerViewSet, basename='app-banners-admin')
 
 urlpatterns = [
     path('landing-page/', LandingPageView.as_view(), name='landing-page'),
+    path('app-banners/', AppBannersView.as_view(), name='app-banners'),
     # Natya Moments
     path('moments/', mv.MomentListView.as_view(), name='moments'),
     path('moments/<int:pk>/', mv.MomentDetailView.as_view(), name='moment-detail'),

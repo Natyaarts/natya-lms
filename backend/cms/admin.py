@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import HeroSection, Feature, Moment, MomentComment
+from .models import HeroSection, Feature, Moment, MomentComment, AppBanner
 
 @admin.register(HeroSection)
 class HeroSectionAdmin(admin.ModelAdmin):
@@ -30,3 +30,11 @@ class MomentCommentAdmin(admin.ModelAdmin):
     list_display = ('id', 'moment', 'user', 'created_at', 'deleted_at')
     search_fields = ('text',)
     raw_id_fields = ('moment', 'user', 'deleted_by')
+
+
+@admin.register(AppBanner)
+class AppBannerAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'is_active', 'starts_at', 'ends_at', 'show_on_iphone', 'deleted_at')
+    list_filter = ('is_active', 'show_on_iphone')
+    search_fields = ('title', 'message')
+    raw_id_fields = ('course', 'created_by')

@@ -102,3 +102,38 @@ class MomentCommentReport(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['comment', 'user'], name='unique_moment_comment_report')]
+
+
+class AppBanner(models.Model):
+    """An offer, wish or notice on the mobile app's Home screen (cms/app_banners.py)."""
+    class LinkType(models.TextChoices):
+        NONE = 'NONE', 'No button'
+        COURSE = 'COURSE', 'Open a course'
+        LINK = 'LINK', 'Open a link'
+
+    title = models.CharField(max_length=120, blank=True, default='')
+    message = models.TextField(max_length=500, blank=True, default='')
+    image = models.FileField(upload_to='app-banners/', max_length=300, blank=True, null=True)
+    image_ratio = models.FloatField(null=True, blank=True, help_text="Width divided by height.")
+    button_text = models.CharField(max_length=30, blank=True, default='')
+    link_type = models.CharField(max_length=10, choices=LinkType.choices, default=LinkType.NONE)
+    course = models.ForeignKey('courses.Course', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    link_url = models.CharField(max_length=500, blank=True, default='')
+    starts_at = models.DateTimeField(null=True, blank=True, help_text="Empty: shows right away.")
+    ends_at = models.DateTimeField(null=True, blank=True, help_text="Empty: shows until switched off.")
+    is_active = models.BooleanField(default=True)
+    # Off by default: Apple refuses apps that show offers for buying outside the App Store.
+    show_on_iphone = models.BooleanField(default=False)
+    order = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['order', '-id']
+
+    def __str__(self):
+        return self.title or f"App banner #{self.pk}"
