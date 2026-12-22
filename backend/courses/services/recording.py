@@ -825,46 +825,38 @@ class ZoomRecordingService:
         Manually checks Zoom Cloud Recordings API for this LiveClass and transfers to S3.
         """
         try:
-            import re
-            mid_match = re.search(r'/(?:j|s)/(\d+)', f"{live_class.meeting_url or ''} {live_class.host_url or ''}")
-            if not mid_match:
-                return False, "Could not extract Zoom meeting ID from meeting URL."
+            # The recording of THIS class's Zoom run: a series re-uses one meeting ID,
+            # and the meeting ID's own recording is the latest run's -- another day's video.
+            from courses.services.zoom_attendance import ZoomTransientError
+            from courses.services.zoom_recording_poll import (
+                RecordingLookupError, files_ready, find_class_recordings,
+            )
+            try:
+                recordings = find_class_recordings(live_class)
+            except RecordingLookupError as exc:
+                return False, str(exc)
+            except ZoomTransientError:
+                return False, "Zoom is busy right now. Please try again in a minute."
 
-            meeting_id = mid_match.group(1)
-            token = ZoomService.get_access_token()
-            headers = {"Authorization": f"Bearer {token}"}
+            if not recordings:
+                return False, "No cloud recording found on Zoom for this class yet. If the class just ended, please wait a few minutes for Zoom to finish the video."
+            ready = [d for d in recordings if files_ready(d)]
+            if not ready:
+                return False, "Zoom is still preparing this class's recording. Please try again in a few minutes."
 
-            url = f"https://api.zoom.us/v2/meetings/{meeting_id}/recordings"
-            res = requests.get(url, headers=headers, timeout=15)
-
-            if res.status_code == 404:
-                return False, "No cloud recording found on Zoom for this meeting yet. If the meeting just ended, please wait 1–2 minutes for Zoom to finish encoding."
-            elif res.status_code in (400, 401, 403):
-                err_data = {}
-                try:
-                    err_data = res.json()
-                except Exception:
-                    pass
-                if err_data.get('code') == 4711 or 'scope' in err_data.get('message', '').lower():
-                    return False, "Zoom API token is missing 'recording:read:admin' scope. Please add 'Recording -> View all user recordings' in your Zoom App Marketplace app."
-                if err_data.get('code') == 3301 or 'in progress' in err_data.get('message', '').lower():
-                    return False, "This meeting is currently still in progress. Please click 'End Meeting for All' in Zoom, then wait 1–2 minutes for Zoom to finish encoding the video."
-                return False, err_data.get('message', f'Zoom API error (HTTP {res.status_code}).')
-            elif res.status_code != 200:
-                return False, f"Zoom API returned status {res.status_code}"
-
-            data = res.json()
-            recording_files = data.get('recording_files', [])
-
-            # Check if files are still processing on Zoom side
-            processing = any(f.get('status') == 'processing' or not f.get('download_url') for f in recording_files if str(f.get('file_type', '')).upper() == 'MP4')
-            if processing:
-                return False, "Zoom is currently encoding the cloud recording. Please wait 1–2 minutes and click 'Sync to S3' again."
-
-            mp4_file = next((f for f in recording_files if str(f.get('file_type', '')).upper() == 'MP4' and f.get('download_url')), None)
-
+            # A class restarted in Zoom has several runs: the longest one is the class.
+            data = max(ready, key=lambda d: int(d.get('duration') or 0))
+            mp4_files = [
+                f for f in data.get('recording_files', [])
+                if str(f.get('file_type', '')).upper() == 'MP4' and f.get('download_url')
+                and str(f.get('status') or 'completed').lower() == 'completed'
+            ]
+            mp4_file = next(
+                (f for f in mp4_files if f.get('recording_type') == 'shared_screen_with_speaker_view'),
+                mp4_files[0] if mp4_files else None,
+            )
             if not mp4_file:
-                return False, "Zoom returned recording metadata, but no MP4 video file is ready yet. Please wait 1–2 minutes."
+                return False, "Zoom returned the recording, but no video file is ready yet. Please wait a few minutes."
 
             s3_url = cls.download_and_save_to_s3(live_class.id, mp4_file.get('download_url'))
             if s3_url:

@@ -666,6 +666,7 @@ CELERY_TASK_ROUTES = {
     'courses.tasks.recover_stale_zoom_outbox_task': {'queue': 'zoom_lifecycle'},
     'courses.tasks.process_zoom_recording_completed': {'queue': 'recordings'},
     'courses.tasks.recover_stale_zoom_recordings': {'queue': 'recordings'},
+    'courses.tasks.poll_zoom_cloud_recordings': {'queue': 'default'},
     'courses.tasks.generate_dubbed_audio_task': {'queue': 'recordings'},
     'courses.tasks.send_class_reminder': {'queue': 'notifications'},
     'courses.tasks.reconcile_zoom_attendance_task': {'queue': 'notifications'},
@@ -685,6 +686,12 @@ CELERY_BEAT_SCHEDULE = {
     'recover-stale-zoom-recordings': {
         'task': 'courses.tasks.recover_stale_zoom_recordings',
         'schedule': crontab(minute='*/30'),  # Run every 30 minutes
+    },
+    # Zoom recordings fetched from Zoom's API, for classes whose recording.completed
+    # webhook never arrived. Off with ZOOM_RECORDING_POLL_ENABLED=false.
+    'poll-zoom-cloud-recordings': {
+        'task': 'courses.tasks.poll_zoom_cloud_recordings',
+        'schedule': crontab(minute='10,40'),
     },
     'process-zoom-lifecycle-outbox': {
         'task': 'courses.tasks.process_zoom_lifecycle_outbox_task',
@@ -1060,6 +1067,8 @@ ENABLE_ZOOM_ATTENDANCE_V2 = os.environ.get('ENABLE_ZOOM_ATTENDANCE_V2', 'False')
 # live-class responses (only has_recording) and must use the recording-access
 # endpoint, which checks recording permission on its own. Off by default: the
 # published Android app still plays recording_url directly.
+# Every 30 minutes, fetch missing Zoom recordings from Zoom's API (on by default).
+ZOOM_RECORDING_POLL_ENABLED = os.environ.get('ZOOM_RECORDING_POLL_ENABLED', 'True').strip().lower() in ('true', '1', 'yes')
 HIDE_STUDENT_RECORDING_URLS = os.environ.get('HIDE_STUDENT_RECORDING_URLS', 'False').strip().lower() in ('true', '1', 'yes')
 
 # Zoom attendance: accounts never counted as students and never sent to the

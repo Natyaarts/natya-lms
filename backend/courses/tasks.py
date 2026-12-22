@@ -1117,3 +1117,36 @@ def process_zoom_participant_webhook_task(self, webhook_event_id):
     webhook_event.processed_at = timezone.now()
     webhook_event.save(update_fields=["status", "processed_at"])
     return {"status": webhook_event.status, "handled": success, "event_id": webhook_event.event_id}
+
+
+@shared_task(
+    bind=True,
+    name='courses.tasks.poll_zoom_cloud_recordings',
+    acks_late=True,
+    max_retries=0,
+)
+def poll_zoom_cloud_recordings(self):
+    """
+    Every 30 minutes: asks Zoom for the recording of each recently ended Zoom
+    class that still has none, so recordings arrive even when Zoom's
+    recording.completed webhook does not (see services/zoom_recording_poll.py).
+    Off when ZOOM_RECORDING_POLL_ENABLED is false.
+    """
+    from django.core.cache import cache
+    from courses.services.zoom_recording_poll import poll_missing_recordings
+
+    if not getattr(settings, 'ZOOM_RECORDING_POLL_ENABLED', True):
+        return {"skipped": "disabled"}
+    # One run at a time: a slow Zoom API must not let runs pile up.
+    if not cache.add('zoom-recording-poll-lock', self.request.id or '1', timeout=25 * 60):
+        return {"skipped": "already running"}
+    try:
+        summary = poll_missing_recordings()
+    finally:
+        cache.delete('zoom-recording-poll-lock')
+    counts = {}
+    for _class_id, outcome in summary["results"]:
+        key = outcome.split(':', 1)[0]
+        counts[key] = counts.get(key, 0) + 1
+    logger.info(f"[RecordingPoll] checked={summary['checked']} {counts} stopped={summary['stopped'] or '-'}")
+    return {"checked": summary["checked"], "counts": counts, "stopped": summary["stopped"]}
