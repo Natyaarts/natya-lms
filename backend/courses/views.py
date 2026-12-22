@@ -3848,7 +3848,7 @@ class TeacherAvailabilityViewSet(viewsets.ModelViewSet):
 # Phase 4.6: Course Completion Certificates.
 # =============================================================================
 
-from .models import Certificate, CertificateTemplate
+from .models import Certificate, CertificateSettings, CertificateTemplate
 from .serializers import AdminCertificateSerializer, CertificateSerializer, PublicCertificateVerificationSerializer, CertificateTemplateSerializer
 from .services.certificates import get_or_create_certificate
 from .throttles import (
@@ -3896,6 +3896,11 @@ class CertificateViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
         """
         course = get_object_or_404(Course, pk=course_id)
         certificate, _created = get_or_create_certificate(course, request.user)
+        if certificate is None and not CertificateSettings.issuing_on():
+            return Response(
+                {"error": "Certificates are not being issued at the moment.", "code": "certificates_paused"},
+                status=drf_status.HTTP_404_NOT_FOUND,
+            )
         if certificate is None:
             return Response(
                 {"error": "This course is not yet complete. Finish all lessons and pass all required assessments to earn a certificate."},
@@ -4059,31 +4064,9 @@ class CertificateTemplateView(APIView):
         if template:
             return Response(CertificateTemplateSerializer(template).data)
 
-        # Default fallback config if no database record exists yet
-        default_data = {
-            "id": None,
-            "course": None,
-            "course_title": None,
-            "title": "Certificate of Completion",
-            "institute_name": "Natya Arts Academy",
-            "institute_tagline": "Center for Excellence in Classical Indian Arts & Bharatanatyam",
-            "presentation_line": "This is proudly presented to",
-            "description_text": "has successfully completed the comprehensive training, modules, and practical demonstration for",
-            "theme": "temple_gold",
-            "border_style": "ornate_gold",
-            "signatory1_name": "Guru Smt. Priyadarshini Govind",
-            "signatory1_title": "Artistic Director & Chief Mentor",
-            "signatory1_signature": "",
-            "signatory2_name": "Dr. K. S. Subramanian",
-            "signatory2_title": "Dean of Academy & External Examiner",
-            "signatory2_signature": "",
-            "logo_url": "",
-            "seal_text": "NATYA ARTS • VERIFIED CREDENTIAL • EXCELLENCE",
-            "show_qr": True,
-            "show_verification_id": True,
-            "show_issue_date": True,
-        }
-        return Response(default_data)
+        # No design saved yet: the clean default design.
+        from courses.services.certificate_design import CLEAN_DEFAULTS
+        return Response({'id': None, 'course': None, 'course_title': None, **CLEAN_DEFAULTS})
 
     def post(self, request):
         course_id = request.data.get('course')
@@ -4094,13 +4077,13 @@ class CertificateTemplateView(APIView):
             except Course.DoesNotExist:
                 return Response({"error": "Course not found"}, status=drf_status.HTTP_400_BAD_REQUEST)
 
-        # Find existing or create new
-        if course:
-            template, _ = CertificateTemplate.objects.get_or_create(course=course)
-        else:
-            template = CertificateTemplate.objects.filter(course__isnull=True).first()
-            if not template:
-                template = CertificateTemplate(course=None)
+        # Find existing or start from the clean default design (never the model's
+        # old placeholder signatory names).
+        from courses.services.certificate_design import CLEAN_DEFAULTS
+        template = CertificateTemplate.objects.filter(course=course).first() if course else \
+            CertificateTemplate.objects.filter(course__isnull=True).first()
+        if not template:
+            template = CertificateTemplate(course=course, **CLEAN_DEFAULTS)
 
         serializer = CertificateTemplateSerializer(template, data=request.data, partial=True)
         if serializer.is_valid():
@@ -4113,6 +4096,58 @@ class CertificateTemplateView(APIView):
 
     def patch(self, request):
         return self.post(request)
+
+
+class AdminCertificateSettingsView(APIView):
+    """Admin: GET / PUT {"issuing_enabled": bool} -- the switch that allows issuing certificates."""
+    permission_classes = [IsSuperAdminOrAdmin]
+
+    def get(self, request):
+        return Response({'issuing_enabled': CertificateSettings.issuing_on()})
+
+    def put(self, request):
+        value = request.data.get('issuing_enabled')
+        if not isinstance(value, bool):
+            return Response({'detail': 'issuing_enabled must be true or false.'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        row, _ = CertificateSettings.objects.get_or_create(pk=1)
+        if row.issuing_enabled != value:
+            row.issuing_enabled = value
+            row.updated_by = request.user
+            row.save()
+            from users.models import AdminAuditLog
+            AdminAuditLog.record(
+                actor=request.user,
+                action='CERTIFICATE_ISSUING_ON' if value else 'CERTIFICATE_ISSUING_OFF',
+                target_type='CertificateSettings', target_id=1,
+                description=f"Certificate issuing turned {'on' if value else 'off'}",
+            )
+        return Response({'issuing_enabled': row.issuing_enabled})
+
+
+class AdminCertificateDesignsView(APIView):
+    """
+    Admin: which courses have their own certificate design (GET), and removing a
+    course's own design so it uses the default design again (DELETE <course_id>/).
+    Issued certificates are not touched: they are drawn with whichever design applies.
+    """
+    permission_classes = [IsSuperAdminOrAdmin]
+
+    def get(self, request):
+        designed = set(CertificateTemplate.objects.filter(course__isnull=False).values_list('course_id', flat=True))
+        courses = [
+            {'id': c['id'], 'title': c['title'], 'has_design': c['id'] in designed}
+            for c in Course.objects.order_by('title').values('id', 'title')
+        ]
+        return Response({
+            'has_default_design': CertificateTemplate.objects.filter(course__isnull=True).exists(),
+            'courses': courses,
+        })
+
+    def delete(self, request, course_id):
+        deleted, _ = CertificateTemplate.objects.filter(course_id=course_id).delete()
+        if not deleted:
+            return Response({'detail': 'This course has no design of its own.'}, status=drf_status.HTTP_404_NOT_FOUND)
+        return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
 
 

@@ -1491,6 +1491,24 @@ class CertificateTemplateSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    def validate(self, attrs):
+        from .services.certificate_design import CHOICES, COLOR_RE, IMAGE_FIELDS, image_problem
+        errors = {}
+        for field, allowed in CHOICES.items():
+            if field in attrs and attrs[field] not in allowed:
+                errors[field] = 'Choose one of the listed options.'
+        for field in IMAGE_FIELDS:
+            problem = image_problem(attrs.get(field))
+            if problem:
+                errors[field] = problem
+        if 'custom_gold_color' in attrs and not COLOR_RE.match(attrs['custom_gold_color'] or ''):
+            errors['custom_gold_color'] = 'Use a colour like #A4802F.'
+        if 'watermark_opacity' in attrs and not (0 <= (attrs['watermark_opacity'] or 0) <= 0.3):
+            errors['watermark_opacity'] = 'Use a strength between 0 and 0.3.'
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
+
 
 
 # =============================================================================

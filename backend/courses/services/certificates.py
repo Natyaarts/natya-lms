@@ -102,6 +102,11 @@ def get_or_create_certificate(course, user):
     if existing:
         return existing, False
 
+    # Issuing switched off by an admin: nobody gets a new certificate.
+    from courses.models import CertificateSettings
+    if not CertificateSettings.issuing_on():
+        return None, False
+
     display_name = f"{user.first_name} {user.last_name}".strip() or user.username
     try:
         with transaction.atomic():

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { Printer } from "lucide-react";
 import CertificateRenderer, { CertificateTemplateData, DEFAULT_TEMPLATE } from "@/components/CertificateRenderer";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -35,18 +36,14 @@ export default function CertificatePage() {
           const certData = await res.json();
           setCertificate(certData);
 
-          // 2. Fetch dynamic template
+          // 2. The design for this course (or the default design)
           try {
-            const cached = localStorage.getItem("natya_certificate_template");
-            if (cached) {
-              setTemplate(JSON.parse(cached));
-            }
             const tRes = await fetch(`${API_BASE}/api/courses/certificate-template/?course_id=${courseId}`, {
               credentials: "include",
             });
             if (tRes.ok) {
               const tData = await tRes.json();
-              setTemplate(tData);
+              setTemplate({ ...DEFAULT_TEMPLATE, ...tData });
             }
           } catch (e) {
             console.error("Using default certificate template", e);
@@ -101,17 +98,20 @@ export default function CertificatePage() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans px-4 sm:px-6 py-10 print:bg-white print:p-0">
+    <div className="min-h-screen bg-black text-white font-sans px-4 sm:px-6 pt-32 pb-12 print:bg-white print:p-0">
       <style>{`
         @media print {
-          @page { size: landscape A4; margin: 0; }
+          @page { size: A4 landscape; margin: 0; }
           body { background: white !important; margin: 0 !important; padding: 0 !important; }
+          body * { visibility: hidden !important; }
+          .certificate-print-area, .certificate-print-area * { visibility: visible !important; }
+          .certificate-print-area { position: fixed !important; left: 0; top: 0; width: 1122px !important; margin: 0 !important; }
           .no-print { display: none !important; }
         }
       `}</style>
 
       {/* Top Action Bar */}
-      <div className="max-w-4xl mx-auto no-print flex items-center justify-between mb-6">
+      <div className="max-w-5xl mx-auto no-print flex items-center justify-between mb-6">
         <Link href="/dashboard" className="text-sm text-zinc-400 hover:text-white transition-colors font-medium">
           &larr; Back to Dashboard
         </Link>
@@ -119,13 +119,13 @@ export default function CertificatePage() {
           onClick={() => window.print()}
           className="px-6 py-2.5 rounded-full bg-[#facc15] text-black text-sm font-bold hover:scale-[1.02] transition-transform shadow-lg shadow-[#facc15]/20 flex items-center gap-2"
         >
-          <span>🖨️</span>
+          <Printer className="w-4 h-4" />
           <span>Print / Save as PDF</span>
         </button>
       </div>
 
       {/* Dynamic Certificate Canvas */}
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-5xl mx-auto certificate-print-area shadow-2xl">
         <CertificateRenderer
           template={template}
           learnerName={certificate.learner_name_snapshot}
@@ -137,12 +137,12 @@ export default function CertificatePage() {
       </div>
 
       {/* Verification Link */}
-      <div className="max-w-4xl mx-auto no-print mt-6 text-center">
+      <div className="max-w-5xl mx-auto no-print mt-6 text-center">
         <Link
           href={`/verify/${certificate.verification_id}`}
           className="text-xs text-zinc-500 hover:text-[#facc15] transition-colors"
         >
-          Verify certificate authenticity at /verify/{certificate.verification_id} ↗
+          Anyone can check this certificate at /verify/{certificate.verification_id}
         </Link>
       </div>
     </div>

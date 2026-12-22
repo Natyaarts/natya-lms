@@ -17,6 +17,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from courses.models import (
+    CertificateSettings,
     Assessment, Certificate, Course, Enrollment, LessonProgress, Module, Question, QuestionOption, VideoLesson,
 )
 from courses.services.certificates import get_or_create_certificate, is_course_completed_for_user
@@ -36,7 +37,16 @@ def _complete_lesson_only_course(student):
     return course
 
 
-class CertificateEligibilityTests(APITestCase):
+
+class IssuingOnMixin:
+    """These tests cover issuing itself, so certificate issuing is switched on (it is off by default)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        CertificateSettings.objects.update_or_create(pk=1, defaults={'issuing_enabled': True})
+
+class CertificateEligibilityTests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.course = _make_course()
         self.module = Module.objects.create(course=self.course, title="M1", order=1)
@@ -106,7 +116,7 @@ class CertificateEligibilityTests(APITestCase):
         self.assertFalse(Certificate.objects.filter(student=self.student, course=course).exists())
 
 
-class CertificateOwnershipTests(APITestCase):
+class CertificateOwnershipTests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.student_a = User.objects.create_user(username="cert_owner_a", password="pw")
         self.student_b = User.objects.create_user(username="cert_owner_b", password="pw")
@@ -155,7 +165,7 @@ class CertificateOwnershipTests(APITestCase):
         self.assertNotEqual(response.data['verification_id'], other_cert.verification_id)
 
 
-class CertificateIdempotencyTests(APITestCase):
+class CertificateIdempotencyTests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.student = User.objects.create_user(username="cert_idempotent_student", password="pw")
         self.course = _complete_lesson_only_course(self.student)
@@ -185,7 +195,7 @@ class CertificateIdempotencyTests(APITestCase):
             Certificate.objects.create(student=self.student, course=self.course, learner_name_snapshot="X2", course_title_snapshot="Y2")
 
 
-class CertificateHistoricalIntegrityTests(APITestCase):
+class CertificateHistoricalIntegrityTests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.student = User.objects.create_user(username="cert_history_student", password="pw", first_name="Original", last_name="Name")
         self.course = _make_course()
@@ -222,7 +232,7 @@ class CertificateHistoricalIntegrityTests(APITestCase):
             self.assertNotIn(forbidden, field_names)
 
 
-class CertificateVerificationTests(APITestCase):
+class CertificateVerificationTests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.student = User.objects.create_user(username="cert_verify_student", password="pw")
         self.course = _complete_lesson_only_course(self.student)
@@ -255,7 +265,7 @@ class CertificateVerificationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
-class CertificateAccessTests(APITestCase):
+class CertificateAccessTests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.course = _make_course()
         self.module = Module.objects.create(course=self.course, title="M1", order=1)
@@ -300,7 +310,7 @@ class CertificateAccessTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
-class CertificateEagerTriggerTests(APITestCase):
+class CertificateEagerTriggerTests(IssuingOnMixin, APITestCase):
     """The two automatic trigger points -- final lesson completion, and
     a passing assessment submission -- must issue the certificate and
     notification without any explicit certificate-endpoint call."""
@@ -346,7 +356,7 @@ class CertificateEagerTriggerTests(APITestCase):
         self.assertFalse(Certificate.objects.filter(student=student, course=course).exists())
 
 
-class CertificateAPITests(APITestCase):
+class CertificateAPITests(IssuingOnMixin, APITestCase):
     def setUp(self):
         self.student = User.objects.create_user(username="cert_api_student", password="pw")
         self.course = _complete_lesson_only_course(self.student)
@@ -370,7 +380,7 @@ class CertificateAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 
-class CertificateQueryCountTests(TestCase):
+class CertificateQueryCountTests(IssuingOnMixin, TestCase):
     """Section 20: certificate generation/listing must not repeatedly
     query every course module/lesson/assessment -- query count for
     is_course_completed_for_user must stay fixed regardless of module
@@ -438,7 +448,7 @@ def _complete_lesson_only_course_for(student, suffix):
     return course
 
 
-class CertificateActiveSwitchTests(APITestCase):
+class CertificateActiveSwitchTests(IssuingOnMixin, APITestCase):
     """Admin on/off switch: an inactive certificate is withheld from the student
     and fails public verification; switching it back on restores it unchanged."""
 

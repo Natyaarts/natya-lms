@@ -1729,6 +1729,30 @@ class CertificateTemplate(models.Model):
         return f"Certificate Template ({self.course.title if self.course else 'Global Default'})"
 
 
+class CertificateSettings(models.Model):
+    """
+    One row (pk=1): whether certificates are issued. While issuing is off, no
+    student receives a new certificate or a "certificate earned" notification --
+    not when finishing a course, passing an exam, or opening the certificate page.
+    Certificates issued earlier stay as they are. No row means off.
+    """
+    issuing_enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+
+    class Meta:
+        verbose_name_plural = "Certificate settings"
+
+    @classmethod
+    def issuing_on(cls):
+        return cls.objects.filter(pk=1, issuing_enabled=True).exists()
+
+    def __str__(self):
+        return f"Certificate issuing {'on' if self.issuing_enabled else 'off'}"
+
+
 
 # =============================================================================
 # Phase 4.7: Assignments & Grading.
