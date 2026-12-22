@@ -1150,3 +1150,45 @@ def poll_zoom_cloud_recordings(self):
         counts[key] = counts.get(key, 0) + 1
     logger.info(f"[RecordingPoll] checked={summary['checked']} {counts} stopped={summary['stopped'] or '-'}")
     return {"checked": summary["checked"], "counts": counts, "stopped": summary["stopped"]}
+
+
+@shared_task(name='courses.tasks.remind_class_closeouts', ignore_result=True)
+def remind_class_closeouts():
+    """Tell teachers to close their classes: once after the class ends, once when it is overdue."""
+    from django.utils import timezone
+    from courses.models import ClassCloseout
+    from courses.services import class_closeout as svc
+    from notifications.models import NotificationType
+    from notifications.services import NotificationService
+
+    now = timezone.now()
+    sent = 0
+    for lc in svc.open_classes(now):
+        teacher_id = svc.responsible_teacher_id(lc)
+        if not teacher_id:
+            continue
+        co, _ = ClassCloseout.objects.get_or_create(live_class=lc)
+        overdue = now > svc.deadline(lc)
+        if overdue and co.overdue_reminded_at:
+            continue
+        if not overdue and co.reminded_at:
+            continue
+        from django.contrib.auth import get_user_model
+        teacher = get_user_model().objects.filter(pk=teacher_id, is_active=True).first()
+        if not teacher:
+            continue
+        when = lc.scheduled_start.astimezone(svc.DEADLINE_TZ).strftime('%d %b, %I:%M %p')
+        title = 'Class overdue: add attendance and report' if overdue else 'Close your class: attendance and report'
+        body = (
+            f'"{lc.title}" ({when}) still needs attendance and a class report. '
+            + ('It is past the deadline.' if overdue else 'Please submit it today.')
+        )
+        NotificationService.create_notification(
+            recipient=teacher, title=title, body=body,
+            notification_type=NotificationType.LIVE_CLASS,
+            action_url=f'/admin/live-classes?close={lc.id}',
+            idempotency_key=f'class_closeout:{lc.id}:{"overdue" if overdue else "ended"}',
+        )
+        ClassCloseout.objects.filter(pk=co.pk).update(**({'overdue_reminded_at': now} if overdue else {'reminded_at': now}))
+        sent += 1
+    return sent

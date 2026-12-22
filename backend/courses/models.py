@@ -2019,6 +2019,50 @@ class LiveClassReport(models.Model):
 
 
 
+class ClassCloseout(models.Model):
+    """
+    The teacher closing a class after it ends: attendance confirmed and a class
+    report written (both required), or "the class did not happen" with a reason.
+    Admin can excuse a class instead. Required only for classes that start on
+    or after settings.CLASS_CLOSEOUT_REQUIRED_FROM.
+    """
+    live_class = models.OneToOneField(LiveClass, on_delete=models.CASCADE, related_name='closeout')
+    teacher = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='class_closeouts',
+        help_text="Who closed the class.",
+    )
+    closed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    was_late = models.BooleanField(default=False, help_text="Closed after the deadline.")
+    attendance_changes = models.PositiveIntegerField(
+        default=0, help_text="Students whose attendance the teacher changed from what Zoom recorded.",
+    )
+    not_held = models.BooleanField(default=False)
+    not_held_reason = models.TextField(blank=True)
+    makeup_class = models.ForeignKey(
+        LiveClass, on_delete=models.SET_NULL, null=True, blank=True, related_name='makeup_for',
+        help_text="Class scheduled to make up for one that did not happen.",
+    )
+    excused_at = models.DateTimeField(null=True, blank=True)
+    excused_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    excuse_reason = models.TextField(blank=True)
+    reminded_at = models.DateTimeField(null=True, blank=True)
+    overdue_reminded_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Class close-out"
+
+    @property
+    def is_done(self):
+        return bool(self.closed_at or self.excused_at)
+
+    def __str__(self):
+        return f"Close-out for class {self.live_class_id} ({'done' if self.is_done else 'open'})"
+
+
 class LiveClassRecording(models.Model):
     """
     Represents a specific Zoom Cloud recording session for a LiveClass.

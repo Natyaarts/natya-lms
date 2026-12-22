@@ -617,6 +617,7 @@ class TeacherPayrollLine(models.Model):
     zoom_minutes = models.PositiveIntegerField(null=True, blank=True, help_text="Actual Zoom meeting time; empty if unknown.")
     attendee_count = models.PositiveIntegerField(default=0, help_text="Students marked Present/Late (system count).")
     attendance_finalized = models.BooleanField(default=False)
+    class_closed = models.BooleanField(default=True, help_text="Teacher submitted attendance + class report (or admin excused).")
 
     minutes_override = models.PositiveIntegerField(null=True, blank=True)
     attendee_count_override = models.PositiveIntegerField(null=True, blank=True)

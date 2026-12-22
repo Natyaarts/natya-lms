@@ -104,6 +104,7 @@ const FLAG_LABELS: Record<string, { label: string; tone: "red" | "amber" | "zinc
   NO_RATE_CARD: { label: "No rate card", tone: "red" },
   NO_ZOOM_TIME: { label: "No Zoom time – enter minutes", tone: "red" },
   NO_TIER_FOR_STUDENTS: { label: "No rate for this student count", tone: "red" },
+  CLASS_NOT_CLOSED: { label: "Teacher has not added attendance + report", tone: "red" },
   ATTENDANCE_NOT_FINALIZED: { label: "Attendance not finalized", tone: "amber" },
   ZOOM_TIME_CAPPED: { label: "Capped at schedule", tone: "zinc" },
   SCHEDULED_TIME_USED: { label: "No Zoom time – scheduled time paid", tone: "amber" },

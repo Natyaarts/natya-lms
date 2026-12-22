@@ -6,6 +6,13 @@ from .historical_recording_views import (
     HistoricalRecordingSubtitleView,
 )
 from .lesson_question_views import LessonAnswerView, LessonCompleteView, LessonQuestionViewSet, LessonQuestionsView
+from .closeout_views import (
+    AdminCloseoutActionView,
+    AdminCloseoutListView,
+    ClassCloseoutView,
+    ClassNotHeldView,
+    MyPendingCloseoutsView,
+)
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
@@ -67,6 +74,11 @@ urlpatterns = [
     path('admin/certificate-template/', CertificateTemplateView.as_view(), name='admin-certificate-template'),
     path('admin/certificate-designs/', AdminCertificateDesignsView.as_view(), name='admin-certificate-designs'),
     path('admin/certificate-settings/', AdminCertificateSettingsView.as_view(), name='admin-certificate-settings'),
+    path('class-closeouts/pending/', MyPendingCloseoutsView.as_view(), name='class-closeouts-pending'),
+    path('class-closeouts/<int:class_id>/', ClassCloseoutView.as_view(), name='class-closeout'),
+    path('class-closeouts/<int:class_id>/not-held/', ClassNotHeldView.as_view(), name='class-closeout-not-held'),
+    path('admin/class-closeouts/', AdminCloseoutListView.as_view(), name='admin-class-closeouts'),
+    path('admin/class-closeouts/<int:class_id>/<str:action>/', AdminCloseoutActionView.as_view(), name='admin-class-closeout-action'),
     path('admin/certificate-designs/<int:course_id>/', AdminCertificateDesignsView.as_view(), name='admin-certificate-design-delete'),
     path('admin/certificates/', AdminCertificateListView.as_view(), name='admin-certificates'),
     path('admin/certificates/<int:pk>/status/', AdminCertificateStatusView.as_view(), name='admin-certificate-status'),

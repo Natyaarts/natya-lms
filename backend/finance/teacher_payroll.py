@@ -51,7 +51,8 @@ PAYROLL_EXCLUDED_USER_IDS = frozenset({1, 25, 39, 96})
 NO_RATE_CARD = "NO_RATE_CARD"
 NO_ZOOM_TIME = "NO_ZOOM_TIME"
 NO_TIER_FOR_STUDENTS = "NO_TIER_FOR_STUDENTS"
-BLOCKING_FLAGS = frozenset({NO_RATE_CARD, NO_ZOOM_TIME, NO_TIER_FOR_STUDENTS})
+CLASS_NOT_CLOSED = "CLASS_NOT_CLOSED"  # teacher has not submitted attendance + class report
+BLOCKING_FLAGS = frozenset({NO_RATE_CARD, NO_ZOOM_TIME, NO_TIER_FOR_STUDENTS, CLASS_NOT_CLOSED})
 ZOOM_TIME_CAPPED = "ZOOM_TIME_CAPPED"
 SCHEDULED_TIME_USED = "SCHEDULED_TIME_USED"
 ATTENDANCE_NOT_FINALIZED = "ATTENDANCE_NOT_FINALIZED"
@@ -65,6 +66,11 @@ EXCLUDED = "EXCLUDED"
 class PayrollError(ValueError):
     """A request the payroll rules refuse (shown to the admin as-is)."""
 
+
+
+def counts_as_closed_for_pay(live_class):
+    from courses.services.class_closeout import counts_as_closed_for_pay as closed
+    return closed(live_class)
 
 def _money(value):
     return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -196,6 +202,8 @@ def compute_line(line, settings=None):
         flags.append(SUBSTITUTE)
     if not line.attendance_finalized:
         flags.append(ATTENDANCE_NOT_FINALIZED)
+    if not line.class_closed:
+        flags.append(CLASS_NOT_CLOSED)
 
     # Minutes: admin value, else Zoom time (capped at the schedule if set),
     # else the scheduled duration or "unknown", per the settings.
@@ -289,6 +297,7 @@ def _build_line(statement, live_class, teacher_id, cards, statuses):
         zoom_minutes=zoom_minutes(live_class),
         attendee_count=counted_attendees(live_class, statuses),
         attendance_finalized=live_class.attendance_finalized_at is not None,
+        class_closed=counts_as_closed_for_pay(live_class),
         rate_card=card,
         rate_tiers_snapshot=_tiers_snapshot(card) if card else [],
         per_class_amount=card.per_class_amount if card else Decimal("0"),
@@ -437,7 +446,8 @@ def approve_statement(statement, actor):
         blocking = [ln for ln in statement.lines.all() if line_is_blocking(ln)]
         if blocking:
             raise PayrollError(
-                f"{len(blocking)} class(es) still need review (missing Zoom time, rate card or rate tier). "
+                f"{len(blocking)} class(es) still need review (missing Zoom time, rate card, rate tier, or the teacher "
+                "has not closed the class with attendance and a report). "
                 "Correct or exclude them before approving."
             )
         recompute_totals(statement)

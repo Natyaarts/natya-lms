@@ -667,6 +667,7 @@ CELERY_TASK_ROUTES = {
     'courses.tasks.process_zoom_recording_completed': {'queue': 'recordings'},
     'courses.tasks.recover_stale_zoom_recordings': {'queue': 'recordings'},
     'courses.tasks.poll_zoom_cloud_recordings': {'queue': 'default'},
+    'courses.tasks.remind_class_closeouts': {'queue': 'default'},
     'courses.tasks.generate_dubbed_audio_task': {'queue': 'recordings'},
     'courses.tasks.send_class_reminder': {'queue': 'notifications'},
     'courses.tasks.reconcile_zoom_attendance_task': {'queue': 'notifications'},
@@ -689,6 +690,12 @@ CELERY_BEAT_SCHEDULE = {
     },
     # Zoom recordings fetched from Zoom's API, for classes whose recording.completed
     # webhook never arrived. Off with ZOOM_RECORDING_POLL_ENABLED=false.
+    # Remind teachers to close their classes (attendance + report): once when
+    # the class ends, once when it becomes overdue.
+    'remind-class-closeouts': {
+        'task': 'courses.tasks.remind_class_closeouts',
+        'schedule': crontab(minute='*/10'),
+    },
     'poll-zoom-cloud-recordings': {
         'task': 'courses.tasks.poll_zoom_cloud_recordings',
         'schedule': crontab(minute='10,40'),
@@ -1068,6 +1075,9 @@ ENABLE_ZOOM_ATTENDANCE_V2 = os.environ.get('ENABLE_ZOOM_ATTENDANCE_V2', 'False')
 # endpoint, which checks recording permission on its own. Off by default: the
 # published Android app still plays recording_url directly.
 # Every 30 minutes, fetch missing Zoom recordings from Zoom's API (on by default).
+# Teachers must close every class (attendance + class report) that starts on or
+# after this time. Empty = not required.
+CLASS_CLOSEOUT_REQUIRED_FROM = os.environ.get('CLASS_CLOSEOUT_REQUIRED_FROM', '2026-12-22T15:00:00+05:30').strip()
 ZOOM_RECORDING_POLL_ENABLED = os.environ.get('ZOOM_RECORDING_POLL_ENABLED', 'True').strip().lower() in ('true', '1', 'yes')
 HIDE_STUDENT_RECORDING_URLS = os.environ.get('HIDE_STUDENT_RECORDING_URLS', 'False').strip().lower() in ('true', '1', 'yes')
 
