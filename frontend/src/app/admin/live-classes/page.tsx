@@ -525,14 +525,6 @@ export default function LiveClassesPage() {
     return selected < Date.now();
   }, [form.date, form.time]);
 
-  const openSchedule = async () => {
-    const slot = getNextAvailableSlot();
-    setForm({ ...emptyForm, date: slot.date, time: slot.time });
-    setScheduleError("");
-    setShowSchedule(true);
-    await loadDependencies();
-  };
-
   const eligibleInstructors = useMemo(
     () => (Array.isArray(allUsers) ? allUsers : []).filter((u) => u && (u.is_teacher || u.is_mentor)),
     [allUsers]
@@ -1935,14 +1927,6 @@ export default function LiveClassesPage() {
           >
             <UsersIcon className="w-3.5 h-3.5 text-[#facc15]" /> 
             <span>Create Batch</span>
-          </button>
-          <button 
-            onClick={openSchedule} 
-            disabled={!currentUser} 
-            className="px-4 py-2 bg-[#facc15] hover:bg-yellow-400 text-black font-semibold text-xs rounded-xl transition-all flex items-center gap-1.5 shadow-sm hover:shadow-yellow-500/20 disabled:opacity-50"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" /> 
-            <span>Schedule Class</span>
           </button>
         </div>
       </div>

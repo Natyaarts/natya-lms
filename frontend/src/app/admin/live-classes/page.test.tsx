@@ -100,8 +100,8 @@ describe("Admin Live Classes: Batches tab (course headings, independent batch ro
     expect(within(group(9)).getByText("1 Batch")).toBeInTheDocument();
     expect(footer()).toHaveTextContent("Showing 1 to 2 of 2 courses (4 batches)");
     expect(await within(row(21)).findByText(/Wed, 2 Dec 2099/)).toBeInTheDocument();
-    // The page's Schedule Class button (header) is still there.
-    expect(screen.getAllByRole("button", { name: /Schedule Class/ }).length).toBeGreaterThan(4);
+    // Classes are scheduled from a batch: one Schedule Class button per batch, none at the top of the page.
+    expect(screen.getAllByRole("button", { name: /Schedule Class/ })).toHaveLength(4);
   });
 
   it("keeps the existing search and instructor / mentor / type filters", async () => {
