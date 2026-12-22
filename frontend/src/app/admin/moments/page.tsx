@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   ExternalLink,
   Film,
@@ -16,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  ADMIN_MOMENTS_PAGE_SIZE,
   deleteComment,
   deleteMoment,
   fetchAdminComments,
@@ -447,44 +450,63 @@ function CommentsDialog({
 
 // ---- page ----------------------------------------------------------------------
 
+/** Page buttons to show: first, last, and the pages around the current one; null = a gap. */
+function pageNumbers(current: number, pages: number): (number | null)[] {
+  const keep = new Set([1, pages, current - 1, current, current + 1].filter((n) => n >= 1 && n <= pages));
+  const out: (number | null)[] = [];
+  [...keep].sort((a, b) => a - b).forEach((n, i, all) => {
+    if (i > 0 && n - all[i - 1] > 1) out.push(null);
+    out.push(n);
+  });
+  return out;
+}
+
 export default function AdminMomentsPage() {
   const [moments, setMoments] = useState<AdminMoment[] | null>(null);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [rowError, setRowError] = useState("");
   const [editing, setEditing] = useState<AdminMoment | null>(null);
   const [commentsOf, setCommentsOf] = useState<AdminMoment | null>(null);
 
+  const pages = Math.max(1, Math.ceil(total / ADMIN_MOMENTS_PAGE_SIZE));
+
   const applyLoad = useCallback(
-    () =>
-      fetchAdminMoments().then(
-        (page) => {
-          setMoments(page.results);
-          setNextOffset(page.next_offset);
-        },
-        (e: Error) => setLoadError(e.message),
-      ),
+    (wanted: number) =>
+      fetchAdminMoments(wanted)
+        .then((res) => {
+          const last = Math.max(1, Math.ceil((res.count ?? res.results.length) / ADMIN_MOMENTS_PAGE_SIZE));
+          // The page became empty (its last video was deleted): show the new last page.
+          return !res.results.length && wanted > last
+            ? fetchAdminMoments(last).then((r) => ({ res: r, at: last }))
+            : { res, at: wanted };
+        })
+        .then(
+          ({ res, at }) => {
+            setMoments(res.results);
+            setTotal(res.count ?? res.results.length);
+            setPage(at);
+          },
+          (e: Error) => setLoadError(e.message),
+        ),
     [],
   );
 
   useEffect(() => {
-    applyLoad();
+    applyLoad(1);
   }, [applyLoad]);
 
-  const load = () => {
+  const load = (wanted = page) => {
     setLoadError("");
-    applyLoad();
+    setRowError("");
+    applyLoad(wanted);
   };
 
-  const more = async () => {
-    if (nextOffset === null) return;
-    try {
-      const page = await fetchAdminMoments(nextOffset);
-      setMoments((list) => [...(list || []), ...page.results.filter((m) => !(list || []).some((x) => x.id === m.id))]);
-      setNextOffset(page.next_offset);
-    } catch (e) {
-      setRowError((e as Error).message);
-    }
+  const goTo = (wanted: number) => {
+    if (wanted < 1 || wanted > pages || wanted === page) return;
+    setMoments(null);
+    load(wanted);
   };
 
   const replace = (m: AdminMoment) => {
@@ -509,6 +531,7 @@ export default function AdminMomentsPage() {
     try {
       await deleteMoment(m.id);
       setMoments((list) => (list || []).filter((x) => x.id !== m.id));
+      load(page);
     } catch (e) {
       setRowError((e as Error).message);
     }
@@ -536,12 +559,18 @@ export default function AdminMomentsPage() {
         </a>
       </div>
 
-      <UploadCard onAdded={(m) => setMoments((list) => [m, ...(list || [])])} />
+      <UploadCard onAdded={() => load(1)} />
 
       <section className="rounded-2xl border border-white/[0.08] bg-zinc-900">
         <div className="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
           <h2 className="text-base font-semibold text-white">Videos</h2>
-          {moments && <span className="text-xs text-zinc-500">{moments.length}{nextOffset !== null ? "+" : ""} videos</span>}
+          {moments && (
+            <span className="text-xs text-zinc-500">
+              {total === 0
+                ? "0 videos"
+                : `${(page - 1) * ADMIN_MOMENTS_PAGE_SIZE + 1}–${(page - 1) * ADMIN_MOMENTS_PAGE_SIZE + moments.length} of ${total} videos`}
+            </span>
+          )}
         </div>
 
         {rowError && (
@@ -554,7 +583,7 @@ export default function AdminMomentsPage() {
           <div className="p-8 text-center space-y-2">
             <AlertTriangle className="w-6 h-6 text-rose-400 mx-auto" />
             <p className="text-sm text-rose-200">{loadError}</p>
-            <button type="button" onClick={load} className="px-3.5 py-1.5 rounded-lg border border-white/10 text-xs text-zinc-200 hover:bg-white/5">
+            <button type="button" onClick={() => load()} className="px-3.5 py-1.5 rounded-lg border border-white/10 text-xs text-zinc-200 hover:bg-white/5">
               Try again
             </button>
           </div>
@@ -636,12 +665,53 @@ export default function AdminMomentsPage() {
             ))}
           </ul>
         )}
-        {nextOffset !== null && (
-          <div className="p-4 border-t border-white/[0.06] text-center">
-            <button type="button" onClick={more} className="px-4 py-1.5 rounded-lg border border-white/10 text-xs text-zinc-200 hover:bg-white/5">
-              Show more
-            </button>
-          </div>
+        {pages > 1 && !loadError && (
+          <nav aria-label="Pages" className="px-5 py-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-zinc-500">
+              Page {page} of {pages}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => goTo(page - 1)}
+                disabled={page <= 1}
+                aria-label="Previous page"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-white/10 text-zinc-200 hover:bg-white/5 disabled:opacity-40 disabled:hover:bg-transparent"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              {pageNumbers(page, pages).map((n, i) =>
+                n === null ? (
+                  <span key={`gap-${i}`} className="px-1 text-xs text-zinc-500">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => goTo(n)}
+                    aria-current={n === page ? "page" : undefined}
+                    className={`h-8 min-w-8 px-2 rounded-lg text-xs font-semibold border ${
+                      n === page
+                        ? "bg-[#facc15] text-black border-[#facc15]"
+                        : "border-white/10 text-zinc-200 hover:bg-white/5"
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ),
+              )}
+              <button
+                type="button"
+                onClick={() => goTo(page + 1)}
+                disabled={page >= pages}
+                aria-label="Next page"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-white/10 text-zinc-200 hover:bg-white/5 disabled:opacity-40 disabled:hover:bg-transparent"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </nav>
         )}
       </section>
 

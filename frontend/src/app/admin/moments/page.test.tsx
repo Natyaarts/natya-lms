@@ -40,7 +40,9 @@ describe("Admin Natya Moments page", () => {
   });
 
   it("uploads a video with its details", async () => {
-    vi.spyOn(api, "fetchAdminMoments").mockResolvedValue({ results: [], next_offset: null });
+    vi.spyOn(api, "fetchAdminMoments")
+      .mockResolvedValueOnce({ results: [], next_offset: null, count: 0 })
+      .mockResolvedValue({ results: [{ ...ROW, id: 9, title: "Jathi practice" }], next_offset: null, count: 1 });
     const upload = vi.spyOn(api, "uploadMoment").mockImplementation(async (_f, details, onProgress) => {
       onProgress(1);
       return { ...ROW, id: 9, title: details.title, reported_comment_count: 0 };
@@ -60,7 +62,7 @@ describe("Admin Natya Moments page", () => {
     expect(file).toBe(clip);
     expect(details).toEqual({ title: "Jathi practice", caption: "", is_published: true, comments_enabled: false });
     expect(await screen.findByText("Uploaded. It is now on Natya Moments.")).toBeInTheDocument();
-    expect(screen.getByText("Jathi practice")).toBeInTheDocument();
+    expect(await screen.findByText("Jathi practice")).toBeInTheDocument();
   });
 
   it("refuses files that are not videos", async () => {
@@ -99,5 +101,52 @@ describe("Admin Natya Moments page", () => {
     expect(await within(dialog).findByText("No reported comments.")).toBeInTheDocument();
     expect(screen.getByText("3 comments")).toBeInTheDocument();
     expect(screen.queryByText("1 reported")).toBeNull();
+  });
+
+  it("shows videos page by page", async () => {
+    const rows = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...ROW, id: from + i, title: `Video ${from + i}` }));
+    const fetch = vi.spyOn(api, "fetchAdminMoments").mockImplementation(async (page = 1) =>
+      page === 3
+        ? { results: rows(21, 3), next_offset: null, count: 23 }
+        : { results: rows((page - 1) * 10 + 1, 10), next_offset: page * 10, count: 23 },
+    );
+    render(<AdminMomentsPage />);
+
+    expect(await screen.findByText("Video 1")).toBeInTheDocument();
+    expect(screen.getByText("1–10 of 23 videos")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Video 11")).toBeInTheDocument();
+    expect(screen.queryByText("Video 1")).toBeNull();
+    expect(fetch).toHaveBeenLastCalledWith(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "3" }));
+    expect(await screen.findByText("Video 23")).toBeInTheDocument();
+    expect(screen.getByText("21–23 of 23 videos")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "3" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  });
+
+  it("goes back a page when the last video on the last page is deleted", async () => {
+    let count = 11;
+    vi.spyOn(api, "fetchAdminMoments").mockImplementation(async (page = 1) =>
+      page === 2
+        ? { results: count > 10 ? [{ ...ROW, id: 11, title: "Video 11" }] : [], next_offset: null, count }
+        : { results: [{ ...ROW, id: 1, title: "Video 1" }], next_offset: count > 10 ? 10 : null, count },
+    );
+    vi.spyOn(api, "deleteMoment").mockImplementation(async () => {
+      count = 10;
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<AdminMomentsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Video 11")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Delete/ }));
+    expect(await screen.findByText("Video 1")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
   });
 });

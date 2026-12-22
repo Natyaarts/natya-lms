@@ -173,7 +173,9 @@ class AdminMomentListView(APIView):
     def get(self, request):
         offset, limit = _page(request, ADMIN_PAGE, 100)
         qs = svc.moments_for(request.user, include_hidden=True, admin=True)
-        return Response(_paged(qs, offset, limit, lambda m: svc.moment_data(m, admin=True)))
+        data = _paged(qs, offset, limit, lambda m: svc.moment_data(m, admin=True))
+        data['count'] = qs.count()
+        return Response(data)
 
 
 class AdminMomentUploadStartView(APIView):

@@ -36,7 +36,7 @@ export type MomentComment = {
   report_count?: number;
 };
 
-export type Page<T> = { results: T[]; next_offset: number | null; comments_enabled?: boolean };
+export type Page<T> = { results: T[]; next_offset: number | null; comments_enabled?: boolean; count?: number };
 
 export const MOMENT_VIDEO_ACCEPT = ".mp4,.mov,.m4v,.webm,video/mp4,video/quicktime,video/webm";
 export const MOMENT_VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "webm"];
@@ -124,8 +124,12 @@ async function adminGet<T>(path: string): Promise<T> {
   return res.json();
 }
 
-export function fetchAdminMoments(offset = 0): Promise<Page<AdminMoment>> {
-  return adminGet(`/api/cms/moments-admin/?offset=${offset}`);
+export const ADMIN_MOMENTS_PAGE_SIZE = 10;
+
+/** One page of the admin list (1-based). `count` is the total number of videos. */
+export function fetchAdminMoments(page = 1): Promise<Page<AdminMoment>> {
+  const offset = (Math.max(1, page) - 1) * ADMIN_MOMENTS_PAGE_SIZE;
+  return adminGet(`/api/cms/moments-admin/?offset=${offset}&limit=${ADMIN_MOMENTS_PAGE_SIZE}`);
 }
 
 export function fetchAdminComments(momentId: number, reportedOnly = false): Promise<Page<MomentComment>> {

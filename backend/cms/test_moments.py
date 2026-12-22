@@ -65,6 +65,19 @@ class MomentsTests(APITestCase):
         self.assertEqual(len(second.data['results']), 2)
         self.assertIsNone(second.data['next_offset'])
 
+    def test_admin_list_pages_with_total(self):
+        make_moment(title='Draft', is_published=False)
+        for i in range(2):
+            make_moment(title=f'M{i}')
+        self.client.force_authenticate(user=self.admin)
+        first = self.client.get('/api/cms/moments-admin/?limit=2')
+        self.assertEqual(first.data['count'], 4, "hidden videos are counted too")
+        self.assertEqual(len(first.data['results']), 2)
+        last = self.client.get('/api/cms/moments-admin/?limit=2&offset=2')
+        self.assertEqual(last.data['count'], 4)
+        self.assertEqual(len(last.data['results']), 2)
+        self.assertIsNone(last.data['next_offset'])
+
     # ---- likes --------------------------------------------------------------
 
     def test_visitor_cannot_like_or_comment(self):
