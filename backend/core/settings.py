@@ -1077,7 +1077,7 @@ ENABLE_ZOOM_ATTENDANCE_V2 = os.environ.get('ENABLE_ZOOM_ATTENDANCE_V2', 'False')
 # Every 30 minutes, fetch missing Zoom recordings from Zoom's API (on by default).
 # Teachers must close every class (attendance + class report) that starts on or
 # after this time. Empty = not required.
-CLASS_CLOSEOUT_REQUIRED_FROM = os.environ.get('CLASS_CLOSEOUT_REQUIRED_FROM', '2026-12-22T15:00:00+05:30').strip()
+CLASS_CLOSEOUT_REQUIRED_FROM = os.environ.get('CLASS_CLOSEOUT_REQUIRED_FROM', '').strip()  # OFF (paused 2026-12-22 at the user's request)
 ZOOM_RECORDING_POLL_ENABLED = os.environ.get('ZOOM_RECORDING_POLL_ENABLED', 'True').strip().lower() in ('true', '1', 'yes')
 HIDE_STUDENT_RECORDING_URLS = os.environ.get('HIDE_STUDENT_RECORDING_URLS', 'False').strip().lower() in ('true', '1', 'yes')
 
