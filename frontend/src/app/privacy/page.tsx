@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 // Not exported: a page file may only export Next.js page fields.
-const LAST_UPDATED = "5 December 2026";
+const LAST_UPDATED = "24 December 2026";
 const CONTACT_EMAIL = "support@natyaarts.com";
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
@@ -81,12 +81,6 @@ export default function PrivacyPolicyPage() {
               camera or microphone is on during a class, you may appear in the recording.
             </li>
             <li>
-              <strong className="text-white">Payments:</strong> payments on the website and the Android app
-              are handled by Razorpay. We receive the order details, such as the course, amount, payment status
-              and invoice details. We do not receive or store your full card or bank details. The iPhone app
-              has no payments.
-            </li>
-            <li>
               <strong className="text-white">Device and technical information:</strong> a notification token
               for your device, your app version, device type and operating system, crash and error reports, and
               server logs (such as IP address and the time of each request) that keep the service working and
@@ -107,7 +101,6 @@ export default function PrivacyPolicyPage() {
             <li>record attendance, progress and marks, and issue certificates;</li>
             <li>let you talk to your teachers, mentors and class groups;</li>
             <li>send sign-in codes, class updates and reminders by WhatsApp, email or app notifications;</li>
-            <li>process payments and issue invoices (website and Android app only);</li>
             <li>fix problems, keep the service secure and prevent misuse;</li>
             <li>meet our legal duties, such as tax and accounting rules.</li>
           </ul>
@@ -128,7 +121,6 @@ export default function PrivacyPolicyPage() {
                 <li>Amazon Web Services: servers, database and file storage (in Mumbai, India)</li>
                 <li>Vercel: website hosting</li>
                 <li>Zoom: live classes and attendance reports</li>
-                <li>Razorpay: payments (website and Android app)</li>
                 <li>Interakt: WhatsApp messages, such as sign-in codes and class updates</li>
                 <li>Our email provider: sign-in codes and notices by email</li>
                 <li>Expo, Apple and Google: delivering app notifications</li>
@@ -165,8 +157,8 @@ export default function PrivacyPolicyPage() {
               delete your notification tokens; and queue your personal files for deletion.
             </li>
             <li>
-              Some records stay after deletion: invoices and payment records, for as long as tax and accounting
-              laws require; certificate records, including the name printed on them, so issued certificates can
+              Some records stay after deletion: records we must keep by law, such as tax and accounting
+              records, for as long as those laws require; certificate records, including the name printed on them, so issued certificates can
               still be verified; class recordings, which belong to the whole batch; and messages or work you
               shared with others, which may stay visible to them.
             </li>

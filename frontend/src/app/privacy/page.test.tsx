@@ -7,7 +7,7 @@ describe("Privacy policy page", () => {
   it("shows the policy title, date and all sections", () => {
     render(<PrivacyPolicyPage />);
     expect(screen.getByRole("heading", { level: 1, name: "Privacy Policy" })).toBeInTheDocument();
-    expect(screen.getByText(/Last updated: 5 December 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Last updated: 24 December 2026/)).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(11);
   });
 
@@ -18,10 +18,10 @@ describe("Privacy policy page", () => {
     for (const link of links) expect(link).toHaveAttribute("href", "mailto:support@natyaarts.com");
   });
 
-  it("explains account deletion in the app and that the iPhone app has no payments", () => {
+  it("explains account deletion in the app and does not mention payments", () => {
     render(<PrivacyPolicyPage />);
     expect(screen.getByText(/go to Profile → Delete\s+Account/)).toBeInTheDocument();
-    expect(screen.getByText(/The iPhone app\s+has no payments\./)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/razorpay|payment|invoice|price|amount/i);
   });
 
   it("sets the browser tab title", () => {
