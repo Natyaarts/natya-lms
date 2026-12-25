@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clapperboard,
   ExternalLink,
+  Eye,
   Film,
   Flag,
   Heart,
@@ -127,7 +128,7 @@ function UploadCard({ onAdded }: { onAdded: (m: AdminMoment) => void }) {
       );
       onAdded(added);
       clear();
-      setDone(publish ? "Uploaded. It is now on Natya Moments." : "Uploaded. It stays hidden until you switch on Shown.");
+      setDone(publish ? "Uploaded. It is now on Natya TV." : "Uploaded. It stays hidden until you switch on Shown.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -526,7 +527,7 @@ export default function AdminMomentsPage() {
   };
 
   const remove = async (m: AdminMoment) => {
-    if (!window.confirm(`Delete "${m.title || "this video"}" from Natya Moments? Its likes and comments go with it.`)) return;
+    if (!window.confirm(`Delete "${m.title || "this video"}" from Natya TV? Its likes and comments go with it.`)) return;
     setRowError("");
     try {
       await deleteMoment(m.id);
@@ -543,7 +544,7 @@ export default function AdminMomentsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
             <Clapperboard className="w-6 h-6 text-[#facc15]" />
-            Natya Moments
+            Natya TV
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
             Short videos everyone can watch on the website and in the app. Signed-in people can like and comment.
@@ -555,7 +556,7 @@ export default function AdminMomentsPage() {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-white/10 text-sm text-zinc-200 hover:bg-white/5"
         >
-          <ExternalLink className="w-4 h-4" /> Open Natya Moments
+          <ExternalLink className="w-4 h-4" /> Open Natya TV
         </a>
       </div>
 
@@ -621,6 +622,9 @@ export default function AdminMomentsPage() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400">
+                    <span className="inline-flex items-center gap-1" title="People who watched it (signed in)">
+                      <Eye className="w-3.5 h-3.5" /> {m.view_count ?? 0} watched
+                    </span>
                     <span className="inline-flex items-center gap-1">
                       <Heart className="w-3.5 h-3.5" /> {m.like_count} likes
                     </span>

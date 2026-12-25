@@ -31,8 +31,13 @@ const nextConfig: NextConfig = {
   },
   // The privacy policy lives at /privacy (opened by the mobile app); the common
   // /privacy-policy address leads there too, for store listings and old links.
+  // Natya TV keeps its old /moments address (shared links, the app); /tv is
+  // the short address to share. Not permanent, so it can change later.
   async redirects() {
-    return [{ source: '/privacy-policy', destination: '/privacy', permanent: true }];
+    return [
+      { source: '/privacy-policy', destination: '/privacy', permanent: true },
+      { source: '/tv', destination: '/moments', permanent: false },
+    ];
   },
 };
 

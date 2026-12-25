@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle, Clock, Loader2, MessageSquare, MessagesSquare, RefreshCw, Search, X } from "lucide-react";
+import { CheckCircle, Clock, Flag, Loader2, MessageSquare, MessagesSquare, RefreshCw, Search, X } from "lucide-react";
 import { fetchAdminConversations, type AdminConversation, type AdminMessage } from "@/lib/adminChatApi";
 import { CHAT_TYPE_OPTIONS, conversationMeta, conversationName, listTime, type ChatType } from "@/lib/adminChat";
 import { ChoiceChips } from "@/components/admin/FilterPill";
@@ -10,11 +10,11 @@ import ChatThread from "@/components/admin/chat/ChatThread";
 
 const PAGE_SIZE = 30;
 
-type ListFilters = { search: string; type: "ALL" | ChatType; hideEmpty: boolean; waitingOnly: boolean };
+type ListFilters = { search: string; type: "ALL" | ChatType; hideEmpty: boolean; waitingOnly: boolean; reportedOnly: boolean };
 
 export default function AdminChatPage() {
   const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<ListFilters>({ search: "", type: "ALL", hideEmpty: true, waitingOnly: false });
+  const [filters, setFilters] = useState<ListFilters>({ search: "", type: "ALL", hideEmpty: true, waitingOnly: false, reportedOnly: false });
   const [reloadKey, setReloadKey] = useState(0);
   const [rows, setRows] = useState<AdminConversation[]>([]);
   const [count, setCount] = useState<number | null>(null);
@@ -49,6 +49,7 @@ export default function AdminChatPage() {
       type: filters.type,
       has_messages: filters.hideEmpty ? true : undefined,
       waiting: filters.waitingOnly || undefined,
+      reported: filters.reportedOnly || undefined,
     }).then(
       (data) => {
         if (mine !== seq.current) return;
@@ -84,6 +85,7 @@ export default function AdminChatPage() {
         type: filters.type,
         has_messages: filters.hideEmpty ? true : undefined,
         waiting: filters.waitingOnly || undefined,
+        reported: filters.reportedOnly || undefined,
       });
       if (mine !== seq.current) return;
       setRows((cur) => [...cur, ...data.results.filter((r) => !cur.some((c) => c.id === r.id))]);
@@ -183,6 +185,11 @@ export default function AdminChatPage() {
                 {count === null ? "Loading…" : `${count.toLocaleString("en-IN")} chat${count === 1 ? "" : "s"}`}
               </span>
               <span className="flex items-center gap-3 ml-auto">
+                <ToggleSwitch
+                  label="Reported"
+                  on={filters.reportedOnly}
+                  onToggle={() => setFilters((f) => ({ ...f, reportedOnly: !f.reportedOnly }))}
+                />
                 <ToggleSwitch
                   label="Waiting for reply"
                   on={filters.waitingOnly}
@@ -284,6 +291,11 @@ export default function AdminChatPage() {
                             <span className={`flex-1 truncate text-xs ${c.last_message_preview ? "text-zinc-400" : "text-zinc-600 italic"}`}>
                               {c.last_message_preview || "No messages yet"}
                             </span>
+                            {!!c.reported_count && (
+                              <span className="shrink-0 inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-1.5 py-px text-[10px] font-semibold text-rose-300">
+                                <Flag className="w-3 h-3" aria-hidden="true" /> {c.reported_count} reported
+                              </span>
+                            )}
                             {c.waiting_for_reply && (
                               <span className="shrink-0 inline-flex items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-px text-[10px] font-semibold text-amber-300">
                                 <Clock className="w-3 h-3" aria-hidden="true" /> Waiting for reply

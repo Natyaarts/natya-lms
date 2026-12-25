@@ -22,6 +22,7 @@ import {
   compactCount,
   fetchMoment,
   fetchMoments,
+  markWatched,
   setLiked,
   type Moment,
 } from "@/lib/momentsApi";
@@ -29,6 +30,8 @@ import MomentComments from "./MomentComments";
 import SignInPrompt from "./SignInPrompt";
 
 const PAGE = 8;
+// Playing this long counts as watched (it then comes after unwatched videos next time).
+const WATCHED_AFTER_MS = 3000;
 
 type SlideProps = {
   moment: Moment;
@@ -39,6 +42,7 @@ type SlideProps = {
   onComments: () => void;
   onShare: () => void;
   onVideoError: () => void;
+  onWatched: () => void;
 };
 
 function ActionButton({
@@ -70,10 +74,31 @@ function ActionButton({
   );
 }
 
-function MomentSlide({ moment, active, muted, onToggleMute, onLike, onComments, onShare, onVideoError }: SlideProps) {
+function MomentSlide({
+  moment,
+  active,
+  muted,
+  onToggleMute,
+  onLike,
+  onComments,
+  onShare,
+  onVideoError,
+  onWatched,
+}: SlideProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [paused, setPaused] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const onWatchedRef = useRef(onWatched);
+  useEffect(() => {
+    onWatchedRef.current = onWatched;
+  });
+
+  // On screen and playing for a few seconds: watched.
+  useEffect(() => {
+    if (!active || paused || !moment.video_url) return;
+    const t = window.setTimeout(() => onWatchedRef.current(), WATCHED_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [active, paused, moment.video_url]);
 
   useEffect(() => {
     const v = video.current;
@@ -96,7 +121,7 @@ function MomentSlide({ moment, active, muted, onToggleMute, onLike, onComments, 
     <section
       data-moment-id={moment.id}
       className="relative flex h-full items-center justify-center sm:py-4"
-      aria-label={moment.title || "Natya Moment"}
+      aria-label={moment.title || "Natya TV video"}
     >
       <div className="relative h-full w-full overflow-hidden bg-zinc-950 sm:aspect-[9/16] sm:w-auto sm:rounded-2xl sm:border sm:border-white/10">
         {moment.video_url ? (
@@ -140,7 +165,7 @@ function MomentSlide({ moment, active, muted, onToggleMute, onLike, onComments, 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
 
         <div className="absolute bottom-0 left-0 right-16 p-4 pb-6 text-white">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#facc15]">Natya Moments</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#facc15]">Natya TV</p>
           {moment.title && <h2 className="mt-1 text-base font-semibold leading-snug drop-shadow">{moment.title}</h2>}
           {moment.caption && (
             <button
@@ -197,15 +222,18 @@ export default function MomentsFeed() {
   const scroller = useRef<HTMLDivElement>(null);
   const loadingMore = useRef(false);
   const refreshed = useRef(new Set<number>());
+  const watched = useRef(new Set<number>());
+  // When this feed opened: the same shuffle for every page (see fetchMoments).
+  const [seed] = useState(() => Math.floor(Date.now() / 1000));
 
   const fetchFirst = useCallback(async () => {
     const [first, page] = await Promise.all([
       startId ? fetchMoment(startId).catch(() => null) : Promise.resolve(null),
-      fetchMoments(0, PAGE),
+      fetchMoments(0, PAGE, seed),
     ]);
     const rest = page.results.filter((m) => m.id !== first?.id);
     return { list: first ? [first, ...rest] : rest, next: page.next_offset };
-  }, [startId]);
+  }, [startId, seed]);
 
   const applyFirst = useCallback(
     (p: Promise<{ list: Moment[]; next: number | null }>) =>
@@ -233,7 +261,7 @@ export default function MomentsFeed() {
     if (nextOffset === null || loadingMore.current) return;
     loadingMore.current = true;
     try {
-      const page = await fetchMoments(nextOffset, PAGE);
+      const page = await fetchMoments(nextOffset, PAGE, seed);
       setMoments((list) => [...list, ...page.results.filter((m) => !list.some((x) => x.id === m.id))]);
       setNextOffset(page.next_offset);
     } catch {
@@ -241,7 +269,7 @@ export default function MomentsFeed() {
     } finally {
       loadingMore.current = false;
     }
-  }, [nextOffset]);
+  }, [nextOffset, seed]);
 
   // The slide that fills most of the screen plays; the others pause. Near the
   // end the next page loads, and the address bar follows (for sharing).
@@ -300,6 +328,13 @@ export default function MomentsFeed() {
   const update = (id: number, change: Partial<Moment>) =>
     setMoments((list) => list.map((m) => (m.id === id ? { ...m, ...change } : m)));
 
+  // Saved for signed-in people only (visitors have nothing to save it to).
+  const watchedOnce = (m: Moment) => {
+    if (!isAuthenticated || watched.current.has(m.id)) return;
+    watched.current.add(m.id);
+    markWatched(m.id);
+  };
+
   const askToSignIn = (m: Moment) => setSignInNext(`/moments?m=${m.id}`);
 
   const like = async (m: Moment) => {
@@ -321,7 +356,7 @@ export default function MomentsFeed() {
     const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void> };
     if (nav.share) {
       try {
-        await nav.share({ title: m.title || "Natya Moments", url });
+        await nav.share({ title: m.title || "Natya TV", url });
         return;
       } catch {
         return; // cancelled
@@ -358,7 +393,7 @@ export default function MomentsFeed() {
       {loading ? (
         <div className="flex h-full items-center justify-center text-zinc-400" role="status">
           <Loader2 className="h-6 w-6 animate-spin" />
-          <span className="sr-only">Loading Natya Moments</span>
+          <span className="sr-only">Loading Natya TV</span>
         </div>
       ) : error ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
@@ -375,7 +410,7 @@ export default function MomentsFeed() {
         </div>
       ) : moments.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#facc15]">Natya Moments</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#facc15]">Natya TV</p>
           <h1 className="text-xl font-semibold">New videos are coming soon</h1>
           <p className="max-w-sm text-sm text-zinc-400">Short moments from our classes and performances will appear here.</p>
           <Link href="/courses" className="mt-2 rounded-full bg-[#facc15] px-5 py-2.5 text-sm font-semibold text-black">
@@ -384,7 +419,7 @@ export default function MomentsFeed() {
         </div>
       ) : (
         <>
-          <h1 className="sr-only">Natya Moments</h1>
+          <h1 className="sr-only">Natya TV</h1>
           <div ref={scroller} className="h-full snap-y snap-mandatory overflow-y-auto overscroll-contain [scrollbar-width:none]">
             {moments.map((m, i) => (
               <div key={m.id} data-index={i} className="h-full snap-start snap-always">
@@ -397,6 +432,7 @@ export default function MomentsFeed() {
                   onComments={() => setCommentsFor(m)}
                   onShare={() => share(m)}
                   onVideoError={() => refreshVideo(m)}
+                  onWatched={() => watchedOnce(m)}
                 />
               </div>
             ))}

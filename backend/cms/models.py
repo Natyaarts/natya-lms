@@ -94,6 +94,22 @@ class MomentComment(models.Model):
         indexes = [models.Index(fields=['moment', 'deleted_at', '-created_at'], name='moment_comment_list_idx')]
 
 
+class MomentView(models.Model):
+    """Someone signed in watched a Natya TV video (a few seconds at least).
+
+    The feed puts videos a person has not watched yet first (cms/moments.py).
+    """
+    moment = models.ForeignKey(Moment, on_delete=models.CASCADE, related_name='views')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='moment_views')
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_watched_at = models.DateTimeField(auto_now=True)
+    watch_count = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['moment', 'user'], name='unique_moment_view')]
+        indexes = [models.Index(fields=['user', 'created_at'], name='moment_view_user_idx')]
+
+
 class MomentCommentReport(models.Model):
     """Someone flagged a comment for the admins to look at."""
     comment = models.ForeignKey(MomentComment, on_delete=models.CASCADE, related_name='reports')
@@ -137,3 +153,63 @@ class AppBanner(models.Model):
 
     def __str__(self):
         return self.title or f"App banner #{self.pk}"
+
+
+# ---------------------------------------------------------------------------
+# Programs: an event (annual day, a performance) with a cover, a write-up and
+# its photos and videos. Everyone can see shown programs, visitors too; they
+# appear as cards on the website and app Home (cms/programs.py).
+# Nothing is deleted from S3: deleting only hides.
+# ---------------------------------------------------------------------------
+
+class Program(models.Model):
+    title = models.CharField(max_length=150)
+    # Used in the link (/programs/<slug>); set once, so shared links keep working.
+    slug = models.SlugField(max_length=170, unique=True)
+    event_date = models.DateField(null=True, blank=True)
+    place = models.CharField(max_length=120, blank=True, default='')
+    summary = models.TextField(max_length=300, blank=True, default='', help_text="The short text on the Home card.")
+    description = models.TextField(max_length=5000, blank=True, default='', help_text="The full write-up on the program page.")
+    cover = models.FileField(upload_to='programs/covers/', max_length=300, blank=True, null=True)
+    cover_ratio = models.FloatField(null=True, blank=True, help_text="Width divided by height.")
+    is_published = models.BooleanField(default=False, help_text="Shown to everyone when on.")
+    show_on_home = models.BooleanField(default=True, help_text="A card on the website and app Home.")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-event_date', '-id']
+
+    def __str__(self):
+        return self.title
+
+
+class ProgramMedia(models.Model):
+    class Kind(models.TextChoices):
+        PHOTO = 'PHOTO', 'Photo'
+        VIDEO = 'VIDEO', 'Video'
+
+    program = models.ForeignKey(Program, on_delete=models.CASCADE, related_name='media')
+    kind = models.CharField(max_length=5, choices=Kind.choices)
+    # Photo: the large JPEG we made. Video: the S3 key of the uploaded video.
+    file = models.FileField(upload_to='programs/', max_length=300)
+    # Photo: a small preview. Video: a still picture (poster), if the admin's browser made one.
+    thumb = models.FileField(upload_to='programs/', max_length=300, blank=True, null=True)
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
+    size = models.BigIntegerField(default=0)
+    caption = models.CharField(max_length=300, blank=True, default='')
+    order = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        indexes = [models.Index(fields=['program', 'deleted_at', 'order'], name='program_media_list_idx')]

@@ -34,6 +34,8 @@ def send_chat_push_notification(self, message_id):
         conversation.participants
         .exclude(user=message.sender)
         .filter(is_muted=False)
+        # No notification for people who blocked the sender.
+        .exclude(user__blocks_made__blocked=message.sender)
         .values_list('user_id', flat=True)
     )
 

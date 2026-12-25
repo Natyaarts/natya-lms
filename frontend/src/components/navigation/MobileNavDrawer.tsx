@@ -167,7 +167,7 @@ export default function MobileNavDrawer({ isOpen, onClose, examsToDo = 0 }: Mobi
                 }`}
               >
                 <Clapperboard className="w-4 h-4" />
-                <span>Natya Moments</span>
+                <span>Natya TV</span>
               </Link>
 
               {isAuthenticated && (

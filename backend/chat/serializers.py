@@ -184,7 +184,15 @@ class ConversationListSerializer(serializers.ModelSerializer):
             (p.user for p in obj.participants.all() if p.user_id != request.user.id),
             None
         )
-        return UserMinimalSerializer(other).data if other else None
+        if not other:
+            return None
+        data = UserMinimalSerializer(other).data
+        # The app shows Block or Unblock for this person.
+        if 'blocked_ids' not in self.context:
+            from .blocking import blocked_ids
+            self.context['blocked_ids'] = blocked_ids(request.user)
+        data['blocked_by_me'] = other.id in self.context['blocked_ids']
+        return data
 
 
 class CreateConversationSerializer(serializers.Serializer):
@@ -306,10 +314,12 @@ class AdminConversationListSerializer(serializers.ModelSerializer):
     batch_name = serializers.SerializerMethodField()
     created_by_user = UserMinimalSerializer(source='created_by', read_only=True)
     waiting_for_reply = serializers.SerializerMethodField()
+    reported_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Conversation
         fields = [
+            'reported_count',
             'id', 'conversation_type', 'conversation_type_display', 'title',
             'course', 'course_title', 'batch', 'batch_name',
             'created_by', 'created_by_user',
@@ -333,6 +343,7 @@ class AdminMessageSerializer(serializers.ModelSerializer):
     has_attachment = serializers.SerializerMethodField()
     attachment_url = serializers.SerializerMethodField()
     deleted_by = UserMinimalSerializer(read_only=True)
+    report_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Message
@@ -341,7 +352,7 @@ class AdminMessageSerializer(serializers.ModelSerializer):
             'attachment_name', 'attachment_size', 'attachment_mime_type',
             'has_attachment', 'attachment_url',
             'is_deleted', 'deleted_at', 'deleted_by', 'moderation_reason',
-            'created_at',
+            'created_at', 'report_count',
         ]
 
     def get_has_attachment(self, obj):

@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .blocking import BlockDetailView, BlockListView, MessageReportView
 from .views import (
     AdminConversationDetailView,
     AdminConversationListView,
@@ -58,6 +59,10 @@ urlpatterns = [
         AttachmentPresignedUrlView.as_view(),
         name='message-attachment-presigned-url'
     ),
+    # Blocking and reporting (App Store Guideline 1.2; chat/blocking.py)
+    path('blocks/', BlockListView.as_view(), name='chat-blocks'),
+    path('blocks/<int:user_id>/', BlockDetailView.as_view(), name='chat-block-detail'),
+    path('messages/<int:pk>/report/', MessageReportView.as_view(), name='chat-message-report'),
     # Direct chat recipients discovery
     path(
         'recipients/',

@@ -117,6 +117,8 @@ def unread_counts(user):
     rows = (
         Message.objects.filter(is_deleted=False)
         .exclude(sender=user)
+        # Messages from people this user blocked are hidden, so not counted either.
+        .exclude(sender__blocked_by__blocker=user)
         .filter(
             # One filter() call, so every condition is on this user's own participant row.
             Q(conversation__participants__user=user)

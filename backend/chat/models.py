@@ -149,3 +149,29 @@ class Message(models.Model):
 
     def __str__(self):
         return f"Msg {self.id} by {self.sender.username} in {self.conversation_id}"
+
+
+class UserBlock(models.Model):
+    """`blocker` does not want to see `blocked` any more (chat/blocking.py).
+
+    Their messages and Natya TV comments are hidden for the blocker, and in a
+    one-to-one chat they cannot message each other. The blocked person is not told.
+    """
+    blocker = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='blocks_made')
+    blocked = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='blocked_by')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['blocker', 'blocked'], name='unique_user_block')]
+        ordering = ['-created_at']
+
+
+class MessageReport(models.Model):
+    """Someone flagged a chat message for the admins (Admin > Chat shows it)."""
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='reports')
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+    reason = models.CharField(max_length=300, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['message', 'reporter'], name='unique_message_report')]

@@ -1,5 +1,6 @@
 """
-Natya Moments: short vertical videos everyone can watch (website and app).
+Natya TV (called "Natya Moments" before; the code and URLs keep that name):
+short vertical videos everyone can watch (website and app).
 
 - Admins upload: `start_upload` returns a presigned S3 PUT link so the video
   goes from the browser straight to S3 (our server takes at most 100 MB per
@@ -8,19 +9,26 @@ Natya Moments: short vertical videos everyone can watch (website and app).
 - Everyone (visitors too) watches through short-lived signed links.
 - Signed-in people like and comment; admins delete comments and turn
   comments off per video. Nothing is ever deleted from S3.
+- Feed order (`feed_order`): each person gets their own shuffle. Videos they
+  have not watched come first (new uploads of the last few days at the very
+  top), videos they have watched go to the end.
 """
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.core import signing
-from django.db.models import BooleanField, Count, Exists, IntegerField, OuterRef, Subquery, Value
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    BooleanField, Case, CharField, Count, Exists, F, IntegerField, OuterRef, Subquery, Value, When,
+)
+from django.db.models.functions import MD5, Cast, Coalesce, Concat
+from django.utils import timezone
 
 from courses.services.manual_recordings import (
     UploadError, _bucket, _client, uploaded_size, video_content_type,
 )
 
-from .models import Moment, MomentComment, MomentCommentReport, MomentLike
+from .models import Moment, MomentComment, MomentCommentReport, MomentLike, MomentView
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +39,10 @@ TOKEN_MAX_AGE = 24 * 3600
 # Long enough to watch a feed for a while; the page asks again after that.
 VIDEO_URL_SECONDS = 6 * 3600
 COMMENT_MAX_LENGTH = 500
+# Unwatched videos uploaded this recently go to the very top of the feed.
+NEW_VIDEO_DAYS = 3
+# How far back a feed's start time (`seed`) may be; older ones count as now.
+MAX_SEED_AGE = timedelta(days=2)
 
 
 def is_admin(user):
@@ -41,7 +53,7 @@ def is_admin(user):
 
 def start_upload(user, *, file_name='', file_size=0):
     if not is_admin(user):
-        raise UploadError("Only admins can upload Natya Moments.", status=403)
+        raise UploadError("Only admins can upload Natya TV videos.", status=403)
     ext, content_type = video_content_type(file_name)
     if not content_type:
         raise UploadError("Upload an MP4, MOV, M4V or WebM video.")
@@ -71,7 +83,7 @@ def start_upload(user, *, file_name='', file_size=0):
 
 def finish_upload(user, token, *, title='', caption='', is_published=True, comments_enabled=True):
     if not is_admin(user):
-        raise UploadError("Only admins can upload Natya Moments.", status=403)
+        raise UploadError("Only admins can upload Natya TV videos.", status=403)
     try:
         data = signing.loads(token or '', salt=TOKEN_SALT, max_age=TOKEN_MAX_AGE)
     except signing.SignatureExpired:
@@ -128,14 +140,72 @@ def moments_for(user, *, include_hidden=False, admin=False):
         comment_count=_count(MomentComment.objects.filter(moment=OuterRef('pk'), deleted_at__isnull=True)),
     )
     if admin:
-        qs = qs.annotate(reported_comment_count=_count(MomentComment.objects.filter(
-            moment=OuterRef('pk'), deleted_at__isnull=True, reports__isnull=False,
-        )))
+        qs = qs.annotate(
+            reported_comment_count=_count(MomentComment.objects.filter(
+                moment=OuterRef('pk'), deleted_at__isnull=True, reports__isnull=False,
+            )),
+            view_count=_count(MomentView.objects.filter(moment=OuterRef('pk'))),
+        )
     if user and user.is_authenticated:
         qs = qs.annotate(liked=Exists(MomentLike.objects.filter(moment=OuterRef('pk'), user=user)))
     else:
         qs = qs.annotate(liked=Value(False, output_field=BooleanField()))
     return qs.order_by('-created_at', '-id')
+
+
+def _feed_start(seed):
+    """When the person's feed started, from `seed` (seconds since 1970), else now."""
+    now = timezone.now()
+    try:
+        started = datetime.fromtimestamp(int(str(seed)), tz=dt_timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return now
+    if started > now or now - started > MAX_SEED_AGE:
+        return now
+    return started
+
+
+def feed_order(qs, user, seed=None):
+    """Order the feed for one person: unwatched first, each group shuffled.
+
+    The shuffle is md5(id + seed), so every page of one feed uses the same
+    order. The app and website send `seed` = when the feed was opened; a
+    video watched after that keeps its place until the feed is opened again,
+    so paging never skips or repeats a video. Old app versions send no seed:
+    they get one shuffle per person per day.
+    """
+    seed = str(seed or '').strip()[:20]
+    started = _feed_start(seed)
+    if not seed:
+        who = user.id if (user and user.is_authenticated) else 'visitor'
+        seed = f"{who}:{timezone.localdate()}"
+    qs = qs.annotate(shuffle=MD5(Concat(Cast('id', CharField()), Value(':' + seed), output_field=CharField())))
+    new_since = started - timedelta(days=NEW_VIDEO_DAYS)
+    if user and user.is_authenticated:
+        watched = Exists(MomentView.objects.filter(moment=OuterRef('pk'), user=user, created_at__lt=started))
+        qs = qs.annotate(watched=watched).annotate(feed_group=Case(
+            When(watched=True, then=Value(2)),
+            When(created_at__gte=new_since, then=Value(0)),
+            default=Value(1), output_field=IntegerField(),
+        ))
+    else:
+        qs = qs.annotate(feed_group=Case(
+            When(created_at__gte=new_since, then=Value(0)),
+            default=Value(1), output_field=IntegerField(),
+        ))
+    return qs.order_by('feed_group', 'shuffle', 'id')
+
+
+def record_view(moment, user):
+    """Remember that `user` watched `moment` (signed-in people only)."""
+    if not (user and user.is_authenticated):
+        return False
+    view, created = MomentView.objects.get_or_create(moment=moment, user=user)
+    if not created:
+        MomentView.objects.filter(pk=view.pk).update(
+            watch_count=F('watch_count') + 1, last_watched_at=timezone.now(),
+        )
+    return True
 
 
 def moment_data(moment, *, admin=False):
@@ -156,6 +226,7 @@ def moment_data(moment, *, admin=False):
             'is_published': moment.is_published,
             'video_size': moment.video_size,
             'reported_comment_count': getattr(moment, 'reported_comment_count', 0),
+            'view_count': getattr(moment, 'view_count', 0),
             'created_by': (moment.created_by.get_full_name() or moment.created_by.username) if moment.created_by_id else None,
         })
     return data
@@ -187,8 +258,11 @@ def comment_data(comment, viewer, *, admin_view=False):
     return data
 
 
-def comments_for(moment, *, admin_view=False):
+def comments_for(moment, *, admin_view=False, viewer=None):
     qs = MomentComment.objects.filter(moment=moment, deleted_at__isnull=True).select_related('user')
+    if viewer is not None and viewer.is_authenticated and not admin_view:
+        # People the viewer blocked (chat/blocking.py): their comments are hidden for the viewer.
+        qs = qs.exclude(user__blocked_by__blocker=viewer)
     if admin_view:
         qs = qs.annotate(report_count=Count('reports', distinct=True))
     return qs.order_by('-created_at', '-id')

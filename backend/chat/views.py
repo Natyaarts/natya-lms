@@ -4,7 +4,8 @@ import boto3
 from botocore.config import Config
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, Count, ExpressionWrapper, F, OuterRef, Prefetch, Q, Subquery
+from django.db.models import BooleanField, Count, ExpressionWrapper, F, IntegerField, OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.http import FileResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -27,7 +28,8 @@ from .groups import (
     teacher_groups,
     unread_counts,
 )
-from .models import Conversation, ConversationParticipant, ConversationType, Message
+from .blocking import blocked_ids, direct_partner, is_blocked_either_way
+from .models import Conversation, ConversationParticipant, ConversationType, Message, MessageReport
 from .permissions import IsConversationParticipant
 from .serializers import (
     AdminConversationListSerializer,
@@ -329,6 +331,10 @@ class MessageListCreateView(APIView):
             conversation=conversation,
             is_deleted=False
         ).select_related('sender', 'conversation').order_by('-id')
+        # People this user blocked: their messages are hidden for this user only.
+        hidden = blocked_ids(request.user)
+        if hidden:
+            qs = qs.exclude(sender_id__in=hidden)
 
         if before:
             try:
@@ -357,6 +363,14 @@ class MessageListCreateView(APIView):
             return Response(
                 {"detail": "You do not have permission to send messages in this conversation."},
                 status=status.HTTP_403_FORBIDDEN
+            )
+
+        # One-to-one chats: no messages either way once one of them blocked the other.
+        partner = direct_partner(conversation, request.user)
+        if partner is not None and is_blocked_either_way(request.user, partner):
+            return Response(
+                {"detail": "You can't send messages in this chat. If you blocked this person, unblock them first."},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         serializer = MessageSerializer(data=request.data, context={'request': request})
@@ -511,6 +525,13 @@ def _last_sender_is_team():
     )
 
 
+def _reported_count():
+    """Messages in the chat that someone reported and the admins have not removed."""
+    rows = (MessageReport.objects.filter(message__conversation=OuterRef('pk'), message__is_deleted=False)
+            .order_by().values('message__conversation').annotate(c=Count('message', distinct=True)).values('c'))
+    return Coalesce(Subquery(rows, output_field=IntegerField()), 0)
+
+
 class AdminConversationListView(APIView):
     """
     Admin-only endpoint listing all conversations across the platform.
@@ -531,7 +552,13 @@ class AdminConversationListView(APIView):
             message_count=Count('messages', distinct=True)
         ).annotate(
             last_sender_is_team=Subquery(_last_sender_is_team())
+        ).annotate(
+            reported_count=_reported_count()
         ).order_by(F('last_message_at').desc(nulls_last=True), '-created_at')
+
+        # reported=true: chats with a message someone reported (not yet removed).
+        if (request.query_params.get('reported') or '').strip().lower() in ('true', '1', 'yes'):
+            qs = qs.filter(reported_count__gt=0)
 
         # waiting=true: the latest message is from a student (no teacher, mentor or admin answered yet).
         if (request.query_params.get('waiting') or '').strip().lower() in ('true', '1', 'yes'):
@@ -615,7 +642,8 @@ class AdminConversationDetailView(APIView):
             Conversation.objects.select_related('course', 'batch', 'created_by')
             .prefetch_related('participants__user')
             .annotate(message_count=Count('messages', distinct=True))
-            .annotate(last_sender_is_team=Subquery(_last_sender_is_team())),
+            .annotate(last_sender_is_team=Subquery(_last_sender_is_team()))
+            .annotate(reported_count=_reported_count()),
             id=conversation_id
         )
 
@@ -651,7 +679,7 @@ class AdminConversationMessagesView(APIView):
         newest_first = (request.query_params.get('order') or '').strip().lower() == 'newest'
         qs = Message.objects.filter(conversation=conversation).select_related(
             'sender', 'deleted_by'
-        ).order_by(*(('-created_at', '-id') if newest_first else ('created_at', 'id')))
+        ).annotate(report_count=Count('reports', distinct=True)).order_by(*(('-created_at', '-id') if newest_first else ('created_at', 'id')))
 
         paginator = StandardResultsSetPagination()
         paginator.page_size = 50

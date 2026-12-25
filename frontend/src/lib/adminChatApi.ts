@@ -51,6 +51,8 @@ export interface AdminConversation {
   participants: AdminConversationParticipant[];
   /** The latest message is from a student and nobody has answered yet (list only). */
   waiting_for_reply?: boolean;
+  /** Messages someone reported that are still shown in the chat. */
+  reported_count?: number;
 }
 
 export interface AdminMessage {
@@ -69,6 +71,8 @@ export interface AdminMessage {
   deleted_by?: { id: number; username: string } | null;
   moderation_reason?: string;
   created_at: string;
+  /** How many people reported this message. */
+  report_count?: number;
 }
 
 export interface PaginatedResponse<T> {
@@ -92,6 +96,8 @@ export interface AdminConversationFilters {
   has_messages?: boolean;
   /** true: only chats waiting for a reply. */
   waiting?: boolean;
+  /** true: only chats with a reported message. */
+  reported?: boolean;
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -135,6 +141,7 @@ export async function fetchAdminConversations(
   if (filters.search) url.searchParams.set('search', filters.search);
   if (filters.has_messages !== undefined) url.searchParams.set('has_messages', String(filters.has_messages));
   if (filters.waiting) url.searchParams.set('waiting', 'true');
+  if (filters.reported) url.searchParams.set('reported', 'true');
 
   const res = await fetch(url.toString(), {
     credentials: 'include',

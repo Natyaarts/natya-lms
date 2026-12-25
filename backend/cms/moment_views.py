@@ -1,4 +1,4 @@
-"""Natya Moments API (see cms/moments.py)."""
+"""Natya TV API (called Natya Moments before; see cms/moments.py)."""
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import status
@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
+from chat.blocking import block, display_name
 from courses.services.manual_recordings import UploadError
 from users.models import AdminAuditLog
 from users.permissions import IsSuperAdminOrAdmin
@@ -24,6 +25,11 @@ ADMIN_PAGE = 50
 class MomentCommentThrottle(UserRateThrottle):
     scope = 'moment_comment'
     rate = '10/min'
+
+
+class MomentViewThrottle(UserRateThrottle):
+    scope = 'moment_view'
+    rate = '600/hour'
 
 
 class MomentReportThrottle(UserRateThrottle):
@@ -72,12 +78,18 @@ def _audit(request, action, target_type, target_id, description, metadata=None):
 # ---- public -------------------------------------------------------------------
 
 class MomentListView(APIView):
-    """GET /api/cms/moments/?offset=&limit= -- the feed, newest first. Everyone, visitors too."""
+    """GET /api/cms/moments/?offset=&limit=&seed= -- the feed. Everyone, visitors too.
+
+    Each person gets their own shuffle, unwatched videos first (svc.feed_order).
+    `seed` is when the feed was opened (seconds since 1970); send the same one
+    for every page.
+    """
     permission_classes = [AllowAny]
 
     def get(self, request):
         offset, limit = _page(request, FEED_PAGE, FEED_PAGE_MAX)
-        return Response(_paged(svc.moments_for(request.user), offset, limit, svc.moment_data))
+        qs = svc.feed_order(svc.moments_for(request.user), request.user, request.query_params.get('seed'))
+        return Response(_paged(qs, offset, limit, svc.moment_data))
 
 
 class MomentDetailView(APIView):
@@ -86,6 +98,20 @@ class MomentDetailView(APIView):
 
     def get(self, request, pk):
         return Response(svc.moment_data(_visible_moment(pk, request.user)))
+
+
+class MomentWatchedView(APIView):
+    """POST /api/cms/moments/<id>/watched/ -- the person watched it for a few seconds.
+
+    Visitors get 204 too (nothing is saved for them), so pages need not check.
+    """
+    permission_classes = [AllowAny]
+    throttle_classes = [MomentViewThrottle]
+
+    def post(self, request, pk):
+        moment = _visible_moment(pk, request.user)
+        svc.record_view(moment, request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class MomentLikeView(APIView):
@@ -116,7 +142,7 @@ class MomentCommentsView(APIView):
         if not moment.comments_enabled and not admin:
             return Response({'results': [], 'next_offset': None, 'comments_enabled': False})
         offset, limit = _page(request, COMMENTS_PAGE, 50)
-        data = _paged(svc.comments_for(moment), offset, limit, lambda c: svc.comment_data(c, request.user))
+        data = _paged(svc.comments_for(moment, viewer=request.user), offset, limit, lambda c: svc.comment_data(c, request.user))
         data['comments_enabled'] = moment.comments_enabled
         return Response(data)
 
@@ -144,10 +170,26 @@ class MomentCommentDeleteView(APIView):
         comment.save(update_fields=['deleted_at', 'deleted_by'])
         _audit(
             request, 'MOMENT_COMMENT_DELETED', 'MomentComment', comment.id,
-            f"Admin {request.user.username} deleted a comment on Natya Moment #{pk}",
+            f"Admin {request.user.username} deleted a comment on Natya TV video #{pk}",
             {'moment_id': pk, 'author_id': comment.user_id},
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MomentCommentBlockView(APIView):
+    """POST -- block the person who wrote this comment (their comments and messages are hidden for you)."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk, cid):
+        moment = _visible_moment(pk, request.user)
+        comment = MomentComment.objects.filter(pk=cid, moment=moment).select_related('user').first()
+        if comment is None:
+            raise Http404
+        try:
+            block(request.user, comment.user)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'blocked': True, 'name': display_name(comment.user)}, status=status.HTTP_201_CREATED)
 
 
 class MomentCommentReportView(APIView):
@@ -215,7 +257,7 @@ class AdminMomentUploadFinishView(APIView):
             return _error(exc)
         _audit(
             request, 'MOMENT_UPLOADED', 'Moment', moment.id,
-            f"Admin {request.user.username} uploaded Natya Moment #{moment.id}",
+            f"Admin {request.user.username} uploaded Natya TV video #{moment.id}",
             {'video': moment.video.name, 'bytes': moment.video_size, 'published': moment.is_published},
         )
         moment = svc.moments_for(request.user, include_hidden=True, admin=True).get(pk=moment.pk)
@@ -249,7 +291,7 @@ class AdminMomentDetailView(APIView):
             moment.save()
             _audit(
                 request, 'MOMENT_UPDATED', 'Moment', moment.id,
-                f"Admin {request.user.username} updated Natya Moment #{moment.id}", changed,
+                f"Admin {request.user.username} updated Natya TV video #{moment.id}", changed,
             )
         moment = svc.moments_for(request.user, include_hidden=True, admin=True).get(pk=moment.pk)
         return Response(svc.moment_data(moment, admin=True))
@@ -261,7 +303,7 @@ class AdminMomentDetailView(APIView):
         moment.save(update_fields=['deleted_at', 'deleted_by', 'updated_at'])
         _audit(
             request, 'MOMENT_DELETED', 'Moment', moment.id,
-            f"Admin {request.user.username} deleted Natya Moment #{moment.id}",
+            f"Admin {request.user.username} deleted Natya TV video #{moment.id}",
             {'video': moment.video.name, 'note': 'video kept in storage'},
         )
         return Response(status=status.HTTP_204_NO_CONTENT)

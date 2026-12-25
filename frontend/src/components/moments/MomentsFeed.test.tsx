@@ -29,7 +29,7 @@ const auth = (signedIn: boolean) =>
     logout: vi.fn(),
   } as never);
 
-describe("Natya Moments feed", () => {
+describe("Natya TV feed", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     class IO {
@@ -106,6 +106,31 @@ describe("Natya Moments feed", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Comments are off" }));
     expect(await screen.findByText("Comments are turned off for this video.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Add a comment")).toBeNull();
+  });
+
+  it("asks for one shuffle per visit and marks a video watched after a few seconds", async () => {
+    auth(true);
+    const feed = vi.spyOn(api, "fetchMoments").mockResolvedValue({ results: [MOMENT], next_offset: null });
+    const watched = vi.spyOn(api, "markWatched").mockResolvedValue();
+    render(<MomentsFeed />);
+
+    expect(await screen.findByText("Adavu practice")).toBeInTheDocument();
+    const seed = feed.mock.calls[0][2];
+    expect(typeof seed).toBe("number");
+    expect(Math.abs((seed as number) - Date.now() / 1000)).toBeLessThan(60);
+    expect(watched).not.toHaveBeenCalled();
+    await waitFor(() => expect(watched).toHaveBeenCalledWith(7), { timeout: 4500 });
+    expect(watched).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not save watching for visitors", async () => {
+    auth(false);
+    vi.spyOn(api, "fetchMoments").mockResolvedValue({ results: [MOMENT], next_offset: null });
+    const watched = vi.spyOn(api, "markWatched").mockResolvedValue();
+    render(<MomentsFeed />);
+    expect(await screen.findByText("Adavu practice")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 3500));
+    expect(watched).not.toHaveBeenCalled();
   });
 
   it("shows a friendly message before the first video", async () => {

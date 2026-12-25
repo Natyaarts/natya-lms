@@ -19,7 +19,7 @@ const ROW: api.AdminMoment = {
   created_by: "Asha Nair",
 };
 
-describe("Admin Natya Moments page", () => {
+describe("Admin Natya TV page", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     URL.createObjectURL = vi.fn(() => "blob:local-preview");
@@ -61,7 +61,7 @@ describe("Admin Natya Moments page", () => {
     const [file, details] = upload.mock.calls[0];
     expect(file).toBe(clip);
     expect(details).toEqual({ title: "Jathi practice", caption: "", is_published: true, comments_enabled: false });
-    expect(await screen.findByText("Uploaded. It is now on Natya Moments.")).toBeInTheDocument();
+    expect(await screen.findByText("Uploaded. It is now on Natya TV.")).toBeInTheDocument();
     expect(await screen.findByText("Jathi practice")).toBeInTheDocument();
   });
 

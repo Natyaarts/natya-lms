@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import MomentsFeed from "@/components/moments/MomentsFeed";
 
 export const metadata: Metadata = {
-  title: "Natya Moments | Natya Arts",
+  title: "Natya TV | Natya Arts",
   description: "Short videos from Natya Arts classes and performances.",
 };
 

@@ -8,6 +8,7 @@ import { Menu } from "lucide-react";
 import MobileNavDrawer from "@/components/navigation/MobileNavDrawer";
 import { useForceDarkTheme } from "@/components/theme/ThemeToggle";
 import ClassPreviewCard from "@/components/home/ClassPreviewCard";
+import HomePrograms from "@/components/programs/HomePrograms";
 
 // --- Advanced 3D Tilt Card Component ---
 function TiltCard({ children, className }: { children: React.ReactNode, className?: string }) {
@@ -139,7 +140,7 @@ export default function Home() {
 
           <div className="flex items-center gap-2 sm:gap-4 z-50">
             <Link href="/moments" className="hidden md:flex items-center whitespace-nowrap px-5 py-2 text-white/80 text-sm font-bold uppercase tracking-widest rounded-full hover:text-white hover:bg-white/10 transition-all duration-300">
-              Moments
+              Natya TV
             </Link>
             {isLoggedIn ? (
               <Link href="/dashboard" className="relative group whitespace-nowrap px-5 sm:px-8 py-2 sm:py-3 overflow-hidden rounded-full bg-[#facc15] text-black text-xs sm:text-sm font-bold uppercase tracking-[0.2em] transition-all hover:scale-105 hover:shadow-[0_0_40px_rgba(250,204,21,0.6)]">
@@ -261,6 +262,9 @@ export default function Home() {
             />
           </motion.div>
         </section>
+
+        {/* Our Programs: event cards (cover, text) opening their photos and videos */}
+        <HomePrograms />
 
         {/* 3D Features Section */}
         <section className="py-40 px-6 max-w-7xl mx-auto relative z-20">

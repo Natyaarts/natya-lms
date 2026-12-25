@@ -6,7 +6,11 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from users.models import AdminAuditLog
-from .models import Moment, MomentComment, MomentLike
+from datetime import timedelta
+
+from django.utils import timezone
+
+from .models import Moment, MomentComment, MomentLike, MomentView
 
 User = get_user_model()
 
@@ -64,6 +68,90 @@ class MomentsTests(APITestCase):
         second = self.client.get('/api/cms/moments/?limit=2&offset=2')
         self.assertEqual(len(second.data['results']), 2)
         self.assertIsNone(second.data['next_offset'])
+
+    # ---- Natya TV order: own shuffle, unwatched first ------------------------
+
+    def _old(self, *moments, days=10):
+        Moment.objects.filter(pk__in=[m.pk for m in moments]).update(created_at=timezone.now() - timedelta(days=days))
+
+    def _ids(self, url='/api/cms/moments/?limit=30'):
+        return [m['id'] for m in self.client.get(url).data['results']]
+
+    def test_watched_videos_go_to_the_end_for_that_person_only(self):
+        others = [make_moment(title=f'M{i}') for i in range(5)]
+        everyone = [self.moment, *others]
+        self._old(*everyone)
+        self.client.force_authenticate(user=self.student)
+        watched = others[0]
+        self.assertEqual(self.client.post(f'/api/cms/moments/{watched.id}/watched/').status_code, 204)
+        self.assertEqual(self.client.post(f'/api/cms/moments/{watched.id}/watched/').status_code, 204)
+        view = MomentView.objects.get(moment=watched, user=self.student)
+        self.assertEqual(view.watch_count, 2)
+
+        ids = self._ids()
+        self.assertEqual(sorted(ids), sorted(m.id for m in everyone))
+        self.assertEqual(ids[-1], watched.id, "a watched video comes after every unwatched one")
+
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(len(self._ids()), 6)
+        self.assertFalse(MomentView.objects.filter(user=self.other).exists())
+
+    def test_each_person_gets_a_shuffle_that_is_stable_across_pages(self):
+        many = [make_moment(title=f'M{i}') for i in range(11)]
+        self._old(self.moment, *many)
+        self.client.force_authenticate(user=self.student)
+        seed = str(int(timezone.now().timestamp()) - 60)
+        full = self._ids(f'/api/cms/moments/?limit=30&seed={seed}')
+        newest_first = [m.id for m in Moment.objects.order_by('-created_at', '-id')]
+        self.assertNotEqual(full, newest_first, "the feed is shuffled, not newest first")
+        paged = []
+        for offset in range(0, 12, 4):
+            paged += self._ids(f'/api/cms/moments/?limit=4&offset={offset}&seed={seed}')
+        self.assertEqual(paged, full)
+
+        # Watching during this feed does not move videos (no skipped or repeated pages)...
+        self.client.post(f'/api/cms/moments/{full[0]}/watched/')
+        self.assertEqual(self._ids(f'/api/cms/moments/?limit=30&seed={seed}'), full)
+        # ...the next time the feed opens, it goes to the end.
+        later = str(int(timezone.now().timestamp()) + 1)
+        MomentView.objects.update(created_at=timezone.now() - timedelta(seconds=30))
+        self.assertEqual(self._ids(f'/api/cms/moments/?limit=30&seed={later}')[-1], full[0])
+
+        # Another seed, another shuffle (12 videos: the same order by chance is ~1 in 479 million).
+        other_seed = str(int(timezone.now().timestamp()) - 3600)
+        self.assertNotEqual(self._ids(f'/api/cms/moments/?limit=30&seed={other_seed}')[:11], full[1:])
+
+    def test_new_uploads_come_first_until_watched(self):
+        old = [make_moment(title=f'Old{i}') for i in range(4)]
+        self._old(self.moment, *old)
+        fresh = make_moment(title='Annual day')
+        self.client.force_authenticate(user=self.student)
+        self.assertEqual(self._ids()[0], fresh.id)
+        self.client.post(f'/api/cms/moments/{fresh.id}/watched/')
+        MomentView.objects.update(created_at=timezone.now() - timedelta(seconds=30))
+        self.assertEqual(self._ids()[-1], fresh.id)
+
+    def test_bad_or_old_seed_is_ignored(self):
+        self.client.force_authenticate(user=self.student)
+        for seed in ('abc', '99999999999999999999', '1000', ''):
+            res = self.client.get(f'/api/cms/moments/?seed={seed}')
+            self.assertEqual(res.status_code, 200, seed)
+            self.assertEqual([m['id'] for m in res.data['results']], [self.moment.id])
+
+    def test_visitor_watching_saves_nothing_and_hidden_is_404(self):
+        self.assertEqual(self.client.post(f'/api/cms/moments/{self.moment.id}/watched/').status_code, 204)
+        self.assertFalse(MomentView.objects.exists())
+        hidden = make_moment(is_published=False)
+        self.client.force_authenticate(user=self.student)
+        self.assertEqual(self.client.post(f'/api/cms/moments/{hidden.id}/watched/').status_code, 404)
+
+    def test_admin_sees_view_counts(self):
+        for u in (self.student, self.other):
+            self.client.force_authenticate(user=u)
+            self.client.post(f'/api/cms/moments/{self.moment.id}/watched/')
+        self.client.force_authenticate(user=self.admin)
+        row = self.client.get('/api/cms/moments-admin/').data['results'][0]
+        self.assertEqual(row['view_count'], 2)
 
     def test_admin_list_pages_with_total(self):
         make_moment(title='Draft', is_published=False)

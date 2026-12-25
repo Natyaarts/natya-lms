@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Download,
   EyeOff,
+  Flag,
   FileText,
   Image as ImageIcon,
   Loader2,
@@ -427,6 +428,11 @@ function MessageBubble({
                   : "border-white/[0.06] bg-zinc-800/60"
             } ${right ? "rounded-tr-md" : "rounded-tl-md"}`}
           >
+            {!!m.report_count && !hidden && (
+              <p className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-rose-300">
+                <Flag className="w-3 h-3" aria-hidden="true" /> Reported by {m.report_count} {m.report_count === 1 ? "person" : "people"}
+              </p>
+            )}
             {hidden && (
               <p className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-rose-300">
                 <EyeOff className="w-3 h-3" aria-hidden="true" /> Hidden from the chat

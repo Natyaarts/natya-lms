@@ -1,4 +1,4 @@
-// Natya Moments: short vertical videos (backend: cms/moments.py).
+// Natya TV (called Natya Moments before): short vertical videos (backend: cms/moments.py).
 // Everyone can watch; liking and commenting need sign-in; admins upload
 // (browser -> S3 through a signed link) and manage comments.
 import { getCsrfToken } from "@/lib/adminChatApi";
@@ -22,6 +22,7 @@ export type AdminMoment = Moment & {
   video_size: number;
   reported_comment_count: number;
   created_by: string | null;
+  view_count?: number;
 };
 
 export type MomentComment = {
@@ -65,7 +66,7 @@ async function errorText(res: Response, fallback: string): Promise<string> {
 async function publicGet<T>(path: string): Promise<T> {
   let res = await fetch(`${API_BASE}${path}`, { credentials: "include" });
   if (res.status === 401) res = await fetch(`${API_BASE}${path}`, { credentials: "omit" });
-  if (!res.ok) throw new Error(await errorText(res, "Could not load Natya Moments"));
+  if (!res.ok) throw new Error(await errorText(res, "Could not load Natya TV"));
   return res.json();
 }
 
@@ -82,8 +83,22 @@ async function send(path: string, method: string, body?: unknown): Promise<Respo
 
 // ---- watching ------------------------------------------------------------------
 
-export function fetchMoments(offset = 0, limit = 10): Promise<Page<Moment>> {
-  return publicGet(`/api/cms/moments/?offset=${offset}&limit=${limit}`);
+/**
+ * One page of the feed. `seed` is when this feed was opened (seconds since
+ * 1970): send the same one for every page so the person's shuffle stays put.
+ */
+export function fetchMoments(offset = 0, limit = 10, seed?: number): Promise<Page<Moment>> {
+  const s = seed ? `&seed=${seed}` : "";
+  return publicGet(`/api/cms/moments/?offset=${offset}&limit=${limit}${s}`);
+}
+
+/** The person watched this video for a few seconds: next time it comes after unwatched ones. */
+export async function markWatched(id: number): Promise<void> {
+  try {
+    await send(`/api/cms/moments/${id}/watched/`, "POST");
+  } catch {
+    // only affects the order next time; never bother the viewer
+  }
 }
 
 export function fetchMoment(id: number): Promise<Moment> {
@@ -120,7 +135,7 @@ export async function reportComment(momentId: number, commentId: number): Promis
 
 async function adminGet<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { credentials: "include" });
-  if (!res.ok) throw new Error(await errorText(res, "Could not load Natya Moments"));
+  if (!res.ok) throw new Error(await errorText(res, "Could not load Natya TV"));
   return res.json();
 }
 
