@@ -123,3 +123,11 @@ def send_signup_to_erp_task(self, user_id: int):
     except ErpTemporaryError as exc:
         logger.warning('ERP lead hand-off for user %s will retry: %s', user_id, exc)
         raise self.retry(exc=exc, countdown=300 * (2 ** self.request.retries))
+
+
+@shared_task
+def sweep_erp_signups_task():
+    """Every 15 min: send recent sign-ups the instant hand-off missed (see users/erp_leads.py)."""
+    from users.erp_leads import sweep_pending_signups
+
+    return sweep_pending_signups()

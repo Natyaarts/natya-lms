@@ -730,6 +730,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'notifications.tasks.send_class_starting_whatsapp',
         'schedule': crontab(minute='*/5'),
     },
+    # New sign-ups missed by the instant ERP hand-off (see users/erp_leads.py).
+    'erp-signup-sweep': {
+        'task': 'users.tasks.sweep_erp_signups_task',
+        'schedule': crontab(minute='*/15'),
+    },
 }
 if not (IS_STAGING and not (os.environ.get('ENABLE_STAGING_BILLING_AUTOMATION', 'False').lower() in ('true', '1', 'yes'))):
     CELERY_BEAT_SCHEDULE['billing-daily-automation'] = {
@@ -1131,3 +1136,7 @@ ACADEMY_BILLING_METADATA = {
 # known -> duplicate lead linked to the original. The URL contains the campaign's
 # secret token, so it lives only in the server environment. Empty = switched off.
 ERP_SIGNUP_WEBHOOK_URL = os.environ.get('ERP_SIGNUP_WEBHOOK_URL', '').strip()
+# Safety net: every 15 minutes, students who joined at or after this time, finished
+# onboarding and were never handed over (worker restart, ERP down too long) are sent.
+# Older accounts are never swept. ISO time; empty = no sweep.
+ERP_SIGNUP_SINCE = os.environ.get('ERP_SIGNUP_SINCE', '2026-12-28T15:30:00+05:30').strip()
