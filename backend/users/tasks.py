@@ -111,3 +111,15 @@ def cleanup_deleted_user_media_task(self, deletion_request_id: int, file_paths: 
 
     if failed_files and self.request.retries < self.max_retries:
         raise self.retry(exc=Exception(f"Failed deleting {len(failed_files)} files"))
+
+
+@shared_task(bind=True, max_retries=6, default_retry_delay=300)
+def send_signup_to_erp_task(self, user_id: int):
+    """Send a newly onboarded student to the ERP as a lead (see users/erp_leads.py)."""
+    from users.erp_leads import ErpTemporaryError, send_signup_to_erp
+
+    try:
+        return send_signup_to_erp(user_id)
+    except ErpTemporaryError as exc:
+        logger.warning('ERP lead hand-off for user %s will retry: %s', user_id, exc)
+        raise self.retry(exc=exc, countdown=300 * (2 ** self.request.retries))

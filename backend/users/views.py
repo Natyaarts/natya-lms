@@ -1808,11 +1808,14 @@ class SaveProfileView(APIView):
             
         data = request.data
         user = request.user
-        
+        was_complete = user.is_profile_complete
+
         # Merge or update onboarding_data
+        from .erp_leads import ERP_MARKER_KEY
         existing_data = user.onboarding_data or {}
         if isinstance(data, dict):
-            existing_data.update(data)
+            # The ERP hand-off marker is server-owned: a client may never set or clear it.
+            existing_data.update({k: v for k, v in data.items() if k != ERP_MARKER_KEY})
             user.onboarding_data = existing_data
 
         # Student Type handling (Career Academy vs Regular)
@@ -1866,6 +1869,12 @@ class SaveProfileView(APIView):
 
         user.is_onboarded = True
         user.save()
+
+        # First time this student's profile is complete: hand them to the ERP as a lead
+        # (the ERP sorts new lead vs duplicate). Background task; never blocks the student.
+        if not was_complete and user.is_profile_complete:
+            from .erp_leads import queue_signup_for_erp
+            queue_signup_for_erp(user)
 
         return Response({
             "message": "Profile saved successfully",

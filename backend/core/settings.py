@@ -1121,3 +1121,13 @@ ACADEMY_BILLING_METADATA = {
     "PHONE": os.environ.get("ACADEMY_BILLING_PHONE", ""),
     "WEBSITE": os.environ.get("ACADEMY_WEBSITE", "https://academy.natyaarts.com"),
 }
+
+# ---------------------------------------------------------------------------
+# ERP (Natya CRM) lead hand-off
+# ---------------------------------------------------------------------------
+# When a student finishes the first-time profile questions, their name, phone and
+# email are POSTed once to this ERP campaign webhook (the "App Sign-ups" campaign).
+# The ERP itself decides: unknown phone/email -> new lead in the campaign,
+# known -> duplicate lead linked to the original. The URL contains the campaign's
+# secret token, so it lives only in the server environment. Empty = switched off.
+ERP_SIGNUP_WEBHOOK_URL = os.environ.get('ERP_SIGNUP_WEBHOOK_URL', '').strip()
