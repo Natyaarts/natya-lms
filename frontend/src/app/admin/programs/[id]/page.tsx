@@ -24,6 +24,7 @@ import {
   deleteProgram,
   fetchAdminProgram,
   fileKind,
+  moveTo,
   reorderMedia,
   saveProgram,
   setCaption,
@@ -66,6 +67,12 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
   const [saved, setSaved] = useState(false);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [dragging, setDragging] = useState(false);
+  // Moving a photo or video inside the grid (not files from the computer).
+  // The ref is what the drop logic reads; the state only fades the card (set a moment later,
+  // so the browser's drag picture is taken before the card fades).
+  const dragRef = useRef<number | null>(null);
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overId, setOverId] = useState<number | null>(null);
   const running = useRef(false);
   const pending = useRef<{ key: string; file: File }[]>([]);
   const coverInput = useRef<HTMLInputElement>(null);
@@ -164,12 +171,10 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
     return () => window.removeEventListener("beforeunload", warn);
   }, [busy]);
 
-  const move = async (list: ProgramMedia[], index: number, step: number) => {
+  const move = async (list: ProgramMedia[], index: number, target: number) => {
     if (!program) return;
-    const target = index + step;
-    if (target < 0 || target >= list.length) return;
-    const next = [...list];
-    [next[index], next[target]] = [next[target], next[index]];
+    if (target < 0 || target >= list.length || target === index) return;
+    const next = moveTo(list, index, target);
     const isPhoto = list[0].kind === "PHOTO";
     const photos = isPhoto ? next : program.photos;
     const videos = isPhoto ? program.videos : next;
@@ -233,6 +238,12 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
 
   const isCover = (m: ProgramMedia) => !!program.cover_key && m.file_key === program.cover_key;
 
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragId(null);
+    setOverId(null);
+  };
+
   const grid = (list: ProgramMedia[], title: string) => (
     <section className="mt-8">
       <h2 className="mb-3 text-sm font-semibold text-zinc-300">
@@ -243,11 +254,41 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
           {list.map((m, i) => (
-            <div key={m.id} className="overflow-hidden rounded-xl border border-white/10 bg-zinc-900">
+            <div
+              key={m.id}
+              data-testid={`media-${m.id}`}
+              draggable
+              onDragStart={(e) => {
+                dragRef.current = m.id;
+                window.setTimeout(() => dragRef.current === m.id && setDragId(m.id), 0);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", String(m.id));
+              }}
+              onDragEnd={endDrag}
+              onDragOver={(e) => {
+                // Only a card from this same grid (photos with photos, videos with videos).
+                const moving = dragRef.current;
+                if (moving === null || !list.some((x) => x.id === moving)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (overId !== m.id) setOverId(m.id);
+              }}
+              onDrop={(e) => {
+                const moving = dragRef.current;
+                if (moving === null) return;
+                e.preventDefault();
+                const from = list.findIndex((x) => x.id === moving);
+                endDrag();
+                if (from >= 0) move(list, from, i);
+              }}
+              className={`cursor-grab overflow-hidden rounded-xl border bg-zinc-900 transition active:cursor-grabbing ${
+                overId === m.id && dragId !== m.id ? "border-[#facc15] ring-2 ring-[#facc15]" : "border-white/10"
+              } ${dragId === m.id ? "opacity-40" : ""}`}
+            >
               <div className="relative aspect-square bg-zinc-800">
                 {m.thumb_url && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={m.thumb_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+                  <img src={m.thumb_url} alt="" loading="lazy" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
                 )}
                 {m.kind === "VIDEO" && (
                   <span className="absolute inset-0 flex items-center justify-center">
@@ -262,10 +303,10 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
               </div>
               {m.caption && <p className="truncate px-2 pt-1.5 text-[11px] text-zinc-400">{m.caption}</p>}
               <div className="flex flex-wrap gap-1 p-2">
-                <button type="button" className={small} onClick={() => move(list, i, -1)} disabled={i === 0} aria-label="Move earlier">
+                <button type="button" className={small} onClick={() => move(list, i, i - 1)} disabled={i === 0} aria-label="Move earlier">
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
-                <button type="button" className={small} onClick={() => move(list, i, 1)} disabled={i === list.length - 1} aria-label="Move later">
+                <button type="button" className={small} onClick={() => move(list, i, i + 1)} disabled={i === list.length - 1} aria-label="Move later">
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
                 <button type="button" className={small} onClick={() => editCaption(m)} aria-label="Edit caption">
@@ -385,11 +426,13 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
 
       <div
         onDragOver={(e) => {
+          if (dragRef.current !== null) return; // a photo being moved, not files
           e.preventDefault();
           setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => {
+          if (dragRef.current !== null) return;
           e.preventDefault();
           setDragging(false);
           addFiles(e.dataTransfer.files);
@@ -445,7 +488,7 @@ export default function AdminProgramPage({ params }: { params: Promise<{ id: str
 
       {grid(program.photos, "Photos")}
       {grid(program.videos, "Videos")}
-      {media.length > 0 && <p className="mt-6 text-xs text-zinc-500">Use the arrows to change the order. Removing hides it; the file is kept.</p>}
+      {media.length > 0 && <p className="mt-6 text-xs text-zinc-500">Drag a photo or video onto another one to put it in that place, or use the arrows. Removing hides it; the file is kept.</p>}
     </div>
   );
 }

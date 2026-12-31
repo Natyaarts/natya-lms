@@ -152,6 +152,15 @@ export const setCaption = (id: number, mediaId: number, caption: string) =>
 export const reorderMedia = (id: number, ids: number[]) =>
   request<{ ok: boolean }>(`${ADMIN}${id}/reorder/`, json("POST", { ids }), "Could not change the order");
 
+/** The list with the item at `from` taken out and put in at `to` (it takes that place). */
+export function moveTo<T>(list: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
   return `${Math.max(0.1, bytes / 1024 ** 2).toFixed(1)} MB`;

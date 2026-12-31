@@ -54,4 +54,40 @@ describe("Admin program page", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(3, expect.objectContaining({ summary: "On stage" }), undefined));
     expect(await screen.findByText("Saved")).toBeInTheDocument();
   });
+
+  it("drags a photo onto another one and saves the new order", async () => {
+    const photo = (id: number): api.ProgramMedia => ({
+      id, kind: "PHOTO", url: `https://m.test/${id}.jpg`, thumb_url: `https://m.test/${id}_t.jpg`, width: 2048, height: 1365,
+      caption: "", file_key: `programs/3/${id}.jpg`,
+    });
+    const video: api.ProgramMedia = { ...photo(40), kind: "VIDEO" };
+    vi.spyOn(api, "fetchAdminProgram").mockResolvedValue({
+      ...PROGRAM, photos: [photo(1), photo(2), photo(3), photo(4)], videos: [video], photo_count: 4, video_count: 1,
+    });
+    const reorder = vi.spyOn(api, "reorderMedia").mockResolvedValue({ ok: true });
+
+    await act(async () => {
+      render(
+        <Suspense fallback={null}>
+          <AdminProgramPage params={Promise.resolve({ id: "3" })} />
+        </Suspense>,
+      );
+    });
+    await screen.findByText("Photos (4)");
+    const transfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "", files: [] };
+
+    // Photo 4 dropped on photo 1: it becomes first, the others move along.
+    fireEvent.dragStart(screen.getByTestId("media-4"), { dataTransfer: transfer });
+    fireEvent.dragOver(screen.getByTestId("media-1"), { dataTransfer: transfer });
+    fireEvent.drop(screen.getByTestId("media-1"), { dataTransfer: transfer });
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith(3, [4, 1, 2, 3, 40]));
+    const order = () => Array.from(document.querySelectorAll('[data-testid^="media-"]')).map((el) => el.getAttribute("data-testid"));
+    expect(order()).toEqual(["media-4", "media-1", "media-2", "media-3", "media-40"]);
+
+    // A photo can't be dropped among the videos.
+    fireEvent.dragStart(screen.getByTestId("media-2"), { dataTransfer: transfer });
+    fireEvent.drop(screen.getByTestId("media-40"), { dataTransfer: transfer });
+    fireEvent.dragEnd(screen.getByTestId("media-2"), { dataTransfer: transfer });
+    expect(reorder).toHaveBeenCalledTimes(1);
+  });
 });
