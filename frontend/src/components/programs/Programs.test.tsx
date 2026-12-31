@@ -77,4 +77,39 @@ describe("Programs on the website", () => {
     render(<ProgramView slug="gone" />);
     expect(await screen.findByText("This program is not available")).toBeInTheDocument();
   });
+
+  it("program page: section buttons show one section's photos; a video without a picture shows its own frame", async () => {
+    vi.spyOn(api, "fetchProgram").mockResolvedValue({
+      ...PROGRAM,
+      sections: [{ id: 1, name: "Chilanka Pooja" }, { id: 2, name: "On stage" }],
+      photos: [
+        { ...photo(11, "Bells"), section: 1 },
+        { ...photo(12, "Blessing"), section: 1 },
+        { ...photo(13, "Varnam"), section: 2 },
+        { ...photo(14, "Guests"), section: null },
+      ],
+    });
+    render(<ProgramView slug="natya-annual-day-2026" />);
+    expect(await screen.findByRole("button", { name: "All 4" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Other 1" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Chilanka Pooja 2" }));
+    expect(screen.getByRole("button", { name: "Bells" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Varnam" })).toBeNull();
+    // The viewer moves only through the section's photos.
+    fireEvent.click(screen.getByRole("button", { name: "Blessing" }));
+    expect(within(screen.getByRole("dialog", { name: "Photo" })).getByText("2 / 2")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Videos 1" }));
+    const tile = screen.getByRole("button", { name: "Play: Group dance" });
+    expect(tile.querySelector("video")).toHaveAttribute("src", "https://media.example.test/v.mp4#t=0.5");
+  });
+
+  it("program page without sections shows no section buttons", async () => {
+    vi.spyOn(api, "fetchProgram").mockResolvedValue(PROGRAM);
+    render(<ProgramView slug="natya-annual-day-2026" />);
+    await screen.findByRole("button", { name: "Opening" });
+    expect(screen.queryByRole("button", { name: /^All/ })).toBeNull();
+  });
 });

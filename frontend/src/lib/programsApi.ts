@@ -28,12 +28,22 @@ export type ProgramMedia = {
   width: number | null;
   height: number | null;
   caption: string;
+  /** Photos: the section it is in (null for none). */
+  section?: number | null;
   size?: number;
   /** Admin only: the stored file, to tell which photo is the cover. */
   file_key?: string;
 };
 
-export type Program = ProgramCard & { description: string; photos: ProgramMedia[]; videos: ProgramMedia[] };
+export type ProgramSection = { id: number; name: string };
+
+/** Photos come grouped by section from the server. Visitors get only sections that have photos. */
+export type Program = ProgramCard & {
+  description: string;
+  photos: ProgramMedia[];
+  videos: ProgramMedia[];
+  sections?: ProgramSection[];
+};
 
 export type AdminProgram = Program & { is_published: boolean; show_on_home: boolean };
 export type AdminProgramCard = ProgramCard & { is_published: boolean; show_on_home: boolean; description: string };
@@ -161,6 +171,45 @@ export function moveTo<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
+// ---- photo sections and video pictures (admin) -------------------------------------
+
+export const addSection = (id: number, name: string) =>
+  request<AdminProgram>(`${ADMIN}${id}/sections/`, json("POST", { name }), "Could not add the section");
+
+export const renameSection = (id: number, sectionId: number, name: string) =>
+  request<AdminProgram>(`${ADMIN}${id}/sections/${sectionId}/`, json("PATCH", { name }), "Could not rename the section");
+
+export const removeSection = (id: number, sectionId: number) =>
+  request<AdminProgram>(`${ADMIN}${id}/sections/${sectionId}/`, { method: "DELETE" }, "Could not remove the section");
+
+export const orderSections = (id: number, ids: number[]) =>
+  request<AdminProgram>(`${ADMIN}${id}/sections/order/`, json("POST", { ids }), "Could not change the order");
+
+export const moveToSection = (id: number, photoIds: number[], section: number | null) =>
+  request<AdminProgram>(`${ADMIN}${id}/photos/section/`, json("POST", { ids: photoIds, section }), "Could not move the photos");
+
+/** Use one of the program's photos as a video's picture. */
+export const posterFromPhoto = (id: number, mediaId: number, photoId: number) =>
+  request<ProgramMedia>(`${ADMIN}${id}/media/${mediaId}/poster/`, json("POST", { photo: photoId }), "Could not set the picture");
+
+export function uploadPoster(id: number, mediaId: number, file: File): Promise<ProgramMedia> {
+  const body = new FormData();
+  body.append("poster", file);
+  return request<ProgramMedia>(`${ADMIN}${id}/media/${mediaId}/poster/`, { method: "POST", body }, "Could not set the picture");
+}
+
+export type PhotoGroup = { key: string; section: ProgramSection | null; items: ProgramMedia[] };
+
+/** Photos per section, in the sections' order; photos without one last. Empty sections are kept
+ *  (the admin needs them), and the "no section" group appears only when it has photos. */
+export function groupPhotos(photos: ProgramMedia[], sections: ProgramSection[] = []): PhotoGroup[] {
+  const known = new Set(sections.map((s) => s.id));
+  const groups: PhotoGroup[] = sections.map((s) => ({ key: `s${s.id}`, section: s, items: photos.filter((p) => p.section === s.id) }));
+  const rest = photos.filter((p) => !p.section || !known.has(p.section));
+  if (rest.length) groups.push({ key: "none", section: null, items: rest });
+  return groups;
+}
+
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
   return `${Math.max(0.1, bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -216,9 +265,15 @@ function sendWithProgress(
   });
 }
 
-export async function uploadPhoto(programId: number, file: File, onProgress: (share: number) => void): Promise<ProgramMedia> {
+export async function uploadPhoto(
+  programId: number,
+  file: File,
+  onProgress: (share: number) => void,
+  section: number | null = null,
+): Promise<ProgramMedia> {
   const body = new FormData();
   body.append("photo", file);
+  if (section) body.append("section", String(section));
   const text = await sendWithProgress(
     "POST", `${API_BASE}${ADMIN}${programId}/photos/`, body, { "X-CSRFToken": getCsrfToken() }, onProgress, true,
   );
@@ -237,12 +292,17 @@ export function videoPoster(file: File): Promise<Blob | null> {
       URL.revokeObjectURL(url);
       resolve(blob);
     };
-    const timer = window.setTimeout(() => finish(null), 15000);
+    const timer = window.setTimeout(() => finish(null), 30000);
     video.muted = true;
     video.preload = "auto";
     video.playsInline = true;
-    video.onloadedmetadata = () => {
-      video.currentTime = Math.min(1, (video.duration || 2) / 2);
+    // Seek once the first frame can be drawn (seeking on "loadedmetadata" can give no picture).
+    let sought = false;
+    video.onloadeddata = () => {
+      if (sought) return;
+      sought = true;
+      const d = Number.isFinite(video.duration) ? video.duration : 2;
+      video.currentTime = Math.min(1, d / 2);
     };
     video.onseeked = () => {
       try {
@@ -251,6 +311,7 @@ export function videoPoster(file: File): Promise<Blob | null> {
         canvas.width = Math.round(video.videoWidth * scale);
         canvas.height = Math.round(video.videoHeight * scale);
         canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        if (!canvas.width || !canvas.height) throw new Error("no picture");
         canvas.toBlob((b) => {
           window.clearTimeout(timer);
           finish(b);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fileKind, moveTo, programCounts, programWhenWhere } from "./programsApi";
+import { fileKind, groupPhotos, moveTo, programCounts, programWhenWhere, type ProgramMedia } from "./programsApi";
 
 const file = (name: string, size = 1000) => ({ name, size }) as File;
 
@@ -33,5 +33,29 @@ describe("moveTo", () => {
     expect(moveTo(list, 1, 1)).toBe(list);
     expect(moveTo(list, -1, 2)).toBe(list);
     expect(moveTo(list, 0, 3)).toBe(list);
+  });
+});
+
+describe("groupPhotos", () => {
+  const ph = (id: number, section: number | null) =>
+    ({ id, kind: "PHOTO", url: null, thumb_url: null, width: null, height: null, caption: "", section }) as ProgramMedia;
+
+  it("groups by section in the sections' order, keeps empty sections, puts the rest last", () => {
+    const groups = groupPhotos([ph(1, 2), ph(2, null), ph(3, 1), ph(4, 2), ph(5, 99)], [
+      { id: 1, name: "Chilanka Pooja" },
+      { id: 2, name: "On stage" },
+      { id: 3, name: "Backstage" },
+    ]);
+    expect(groups.map((g) => [g.section?.name ?? "none", g.items.map((p) => p.id)])).toEqual([
+      ["Chilanka Pooja", [3]],
+      ["On stage", [1, 4]],
+      ["Backstage", []],
+      ["none", [2, 5]],
+    ]);
+  });
+
+  it("no sections: one group, or nothing when there are no photos", () => {
+    expect(groupPhotos([ph(1, null)]).map((g) => g.key)).toEqual(["none"]);
+    expect(groupPhotos([], [])).toEqual([]);
   });
 });

@@ -188,6 +188,20 @@ class Program(models.Model):
         return self.title
 
 
+class ProgramSection(models.Model):
+    """A group of a program's photos (e.g. "Chilanka Pooja", "On stage"). Videos have no section."""
+    program = models.ForeignKey(Program, on_delete=models.CASCADE, related_name='sections')
+    name = models.CharField(max_length=80)
+    order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.name
+
+
 class ProgramMedia(models.Model):
     class Kind(models.TextChoices):
         PHOTO = 'PHOTO', 'Photo'
@@ -204,6 +218,8 @@ class ProgramMedia(models.Model):
     size = models.BigIntegerField(default=0)
     caption = models.CharField(max_length=300, blank=True, default='')
     order = models.PositiveIntegerField(default=0)
+    # Photos only. Removing a section leaves its photos without one.
+    section = models.ForeignKey(ProgramSection, null=True, blank=True, on_delete=models.SET_NULL, related_name='media')
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
     )

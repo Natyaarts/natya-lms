@@ -212,3 +212,108 @@ class ProgramsTests(APITestCase):
         self.assertEqual([r['title'] for r in self.client.get('/api/cms/programs/?home=1').data['results']],
                          ['Natya Annual Day 2026'])
         self.assertEqual(len(self.client.get('/api/cms/programs/').data['results']), 2)
+
+
+@override_settings(MEDIA_ROOT=MEDIA, STORAGES=LOCAL_STORAGE)
+class ProgramSectionsTests(APITestCase):
+    """Photo sections ("Chilanka Pooja", "On stage") and video pictures taken from a photo."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user(username='s_admin', password='pw', is_staff=True)
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post('/api/cms/programs-admin/', {'title': 'Arangettam 2026', 'is_published': 'true'},
+                               format='multipart')
+        self.pid = res.data['id']
+        self.base = f'/api/cms/programs-admin/{self.pid}'
+
+    def photo(self, section=None):
+        body = {'photo': picture(size=(800, 600))}
+        if section is not None:
+            body['section'] = section
+        res = self.client.post(f'{self.base}/photos/', body, format='multipart')
+        self.assertEqual(res.status_code, 201, res.data)
+        return res.data['id']
+
+    def section(self, name):
+        res = self.client.post(f'{self.base}/sections/', {'name': name}, format='json')
+        self.assertEqual(res.status_code, 201, res.data)
+        return next(s['id'] for s in res.data['sections'] if s['name'] == name)
+
+    def public(self):
+        self.client.force_authenticate(user=None)
+        page = self.client.get('/api/cms/programs/arangettam-2026/').data
+        self.client.force_authenticate(user=self.admin)
+        return page
+
+    def test_photos_come_grouped_by_section_and_visitors_see_only_used_sections(self):
+        loose = self.photo()
+        pooja = self.section('Chilanka Pooja')
+        stage = self.section('On stage')
+        self.section('Backstage')  # no photos yet
+        s1 = self.photo(stage)
+        p1 = self.photo(pooja)
+        p2 = self.photo(str(pooja))
+        page = self.public()
+        self.assertEqual([p['id'] for p in page['photos']], [p1, p2, s1, loose])
+        self.assertEqual([p['section'] for p in page['photos']], [pooja, pooja, stage, None])
+        self.assertEqual([s['name'] for s in page['sections']], ['Chilanka Pooja', 'On stage'])
+        admin = self.client.get(f'{self.base}/').data
+        self.assertEqual([s['name'] for s in admin['sections']], ['Chilanka Pooja', 'On stage', 'Backstage'])
+
+    def test_move_photos_rename_reorder_and_remove_sections(self):
+        a, b, c = self.photo(), self.photo(), self.photo()
+        pooja = self.section('Chilanka Pooja')
+        stage = self.section('On stage')
+        res = self.client.post(f'{self.base}/photos/section/', {'ids': [a, c], 'section': stage}, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.client.post(f'{self.base}/photos/section/', {'ids': [b], 'section': pooja}, format='json')
+        self.assertEqual([p['id'] for p in self.public()['photos']], [b, a, c])
+
+        res = self.client.post(f'{self.base}/sections/order/', {'ids': [stage, pooja]}, format='json')
+        self.assertEqual([s['id'] for s in res.data['sections']], [stage, pooja])
+        self.assertEqual([p['id'] for p in self.public()['photos']], [a, c, b])
+        self.assertEqual(self.client.post(f'{self.base}/sections/order/', {'ids': [stage]}, format='json').status_code, 400)
+
+        res = self.client.patch(f'{self.base}/sections/{pooja}/', {'name': '  Chilanka   pooja '}, format='json')
+        self.assertEqual(next(s['name'] for s in res.data['sections'] if s['id'] == pooja), 'Chilanka pooja')
+
+        res = self.client.delete(f'{self.base}/sections/{stage}/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(ProgramMedia.objects.filter(pk__in=[a, b, c], deleted_at__isnull=True).count(), 3, "photos stay")
+        self.assertIsNone(ProgramMedia.objects.get(pk=a).section_id)
+
+        res = self.client.post(f'{self.base}/photos/section/', {'ids': [b], 'section': None}, format='json')
+        self.assertIsNone(ProgramMedia.objects.get(pk=b).section_id)
+
+    def test_names_and_sections_are_checked(self):
+        self.section('On stage')
+        res = self.client.post(f'{self.base}/sections/', {'name': 'on STAGE'}, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('already', res.data['detail'])
+        self.assertEqual(self.client.post(f'{self.base}/sections/', {'name': '   '}, format='json').status_code, 400)
+
+        other = self.client.post('/api/cms/programs-admin/', {'title': 'Other'}, format='multipart').data['id']
+        foreign = self.client.post(f'/api/cms/programs-admin/{other}/sections/', {'name': 'X'}, format='json').data['sections'][0]['id']
+        res = self.client.post(f'{self.base}/photos/', {'photo': picture(), 'section': foreign}, format='multipart')
+        self.assertEqual(res.status_code, 400, "a section of another program is refused")
+        a = self.photo()
+        res = self.client.post(f'{self.base}/photos/section/', {'ids': [a], 'section': foreign}, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(self.client.delete(f'{self.base}/sections/{foreign}/').status_code, 404)
+
+    def test_only_admins_change_sections(self):
+        student = User.objects.create_user(username='919800000009', password='pw', is_student=True)
+        self.client.force_authenticate(user=student)
+        self.assertEqual(self.client.post(f'{self.base}/sections/', {'name': 'X'}, format='json').status_code, 403)
+
+    def test_video_picture_from_one_of_the_photos(self):
+        a = self.photo()
+        video = ProgramMedia.objects.create(program_id=self.pid, kind=ProgramMedia.Kind.VIDEO, file='programs/1/v.mp4', order=5)
+        res = self.client.post(f'{self.base}/media/{video.id}/poster/', {'photo': a}, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+        photo = ProgramMedia.objects.get(pk=a)
+        video.refresh_from_db()
+        self.assertEqual(video.thumb.name, photo.thumb.name)
+        self.assertTrue(self.public()['videos'][0]['thumb_url'])
+        res = self.client.post(f'{self.base}/media/{video.id}/poster/', {'photo': video.id}, format='json')
+        self.assertEqual(res.status_code, 400, "a video is not a photo")

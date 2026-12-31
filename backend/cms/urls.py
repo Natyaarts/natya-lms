@@ -38,5 +38,9 @@ urlpatterns = [
     path('programs-admin/<int:pk>/reorder/', pr.AdminProgramReorderView.as_view(), name='programs-admin-reorder'),
     path('programs-admin/<int:pk>/media/<int:mid>/', pr.AdminProgramMediaView.as_view(), name='programs-admin-media'),
     path('programs-admin/<int:pk>/media/<int:mid>/poster/', pr.AdminProgramPosterView.as_view(), name='programs-admin-poster'),
+    path('programs-admin/<int:pk>/sections/', pr.AdminProgramSectionsView.as_view(), name='programs-admin-sections'),
+    path('programs-admin/<int:pk>/sections/order/', pr.AdminProgramSectionOrderView.as_view(), name='programs-admin-section-order'),
+    path('programs-admin/<int:pk>/sections/<int:sid>/', pr.AdminProgramSectionView.as_view(), name='programs-admin-section'),
+    path('programs-admin/<int:pk>/photos/section/', pr.AdminProgramMoveToSectionView.as_view(), name='programs-admin-photos-section'),
     path('', include(router.urls)),
 ]

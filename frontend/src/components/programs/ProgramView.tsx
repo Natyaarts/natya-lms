@@ -8,12 +8,15 @@ import { useForceDarkTheme } from "@/components/theme/ThemeToggle";
 import {
   ProgramNotFound,
   fetchProgram,
+  groupPhotos,
   programWhenWhere,
   type Program,
   type ProgramMedia,
 } from "@/lib/programsApi";
 
 type Tab = "PHOTOS" | "VIDEOS";
+/** Which photos: all, one section's, or the ones in no section ("Other"). */
+type PhotoPick = "ALL" | string;
 
 /** Full-screen photo viewer: arrows, keyboard and swipe move between photos. */
 function PhotoViewer({ photos, start, onClose }: { photos: ProgramMedia[]; start: number; onClose: () => void }) {
@@ -132,6 +135,7 @@ export default function ProgramView({ slug }: { slug: string }) {
   const [program, setProgram] = useState<Program | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("PHOTOS");
+  const [pick, setPick] = useState<PhotoPick>("ALL");
   const [photoAt, setPhotoAt] = useState<number | null>(null);
   const [video, setVideo] = useState<ProgramMedia | null>(null);
   const [toast, setToast] = useState("");
@@ -188,6 +192,9 @@ export default function ProgramView({ slug }: { slug: string }) {
   }
 
   const whenWhere = programWhenWhere(program);
+  const groups = groupPhotos(program.photos, program.sections).filter((g) => g.items.length);
+  const sectioned = groups.some((g) => g.section);
+  const shownPhotos = pick === "ALL" ? program.photos : groups.find((g) => g.key === pick)?.items || program.photos;
   const items = tab === "PHOTOS" ? program.photos : program.videos;
 
   return (
@@ -251,8 +258,26 @@ export default function ProgramView({ slug }: { slug: string }) {
             {tab === "PHOTOS" ? "Photos will appear here soon." : "Videos will appear here soon."}
           </p>
         ) : tab === "PHOTOS" ? (
+          <>
+          {sectioned && (
+            <div className="-mx-6 mt-5 flex gap-2 overflow-x-auto px-6 pb-1" aria-label="Photo sections">
+              {[{ key: "ALL", name: "All", count: program.photos.length }, ...groups.map((g) => ({ key: g.key, name: g.section?.name || "Other", count: g.items.length }))].map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  aria-pressed={pick === c.key}
+                  onClick={() => setPick(c.key)}
+                  className={`shrink-0 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors ${
+                    pick === c.key ? "border-[#facc15] bg-[#facc15] text-black" : "border-white/15 text-zinc-300 hover:bg-white/5"
+                  }`}
+                >
+                  {c.name} <span className={pick === c.key ? "text-black/60" : "text-zinc-500"}>{c.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="mt-6 grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-2 lg:grid-cols-5">
-            {program.photos.map((p, i) => (
+            {shownPhotos.map((p, i) => (
               <button
                 key={p.id}
                 type="button"
@@ -265,6 +290,7 @@ export default function ProgramView({ slug }: { slug: string }) {
               </button>
             ))}
           </div>
+          </>
         ) : (
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {program.videos.map((v, i) => (
@@ -276,9 +302,22 @@ export default function ProgramView({ slug }: { slug: string }) {
                 className="group text-left"
               >
                 <span className="relative block aspect-[9/16] overflow-hidden rounded-xl bg-zinc-900">
-                  {v.thumb_url && (
+                  {v.thumb_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={v.thumb_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+                  ) : (
+                    v.url && (
+                      // No picture saved: the browser shows a frame from the video itself.
+                      <video
+                        src={`${v.url}#t=0.5`}
+                        preload="metadata"
+                        muted
+                        playsInline
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                      />
+                    )
                   )}
                   <span className="absolute inset-0 flex items-center justify-center">
                     <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm transition-colors group-hover:bg-[#facc15] group-hover:text-black">
@@ -293,7 +332,7 @@ export default function ProgramView({ slug }: { slug: string }) {
         )}
       </div>
 
-      {photoAt !== null && <PhotoViewer photos={program.photos} start={photoAt} onClose={() => setPhotoAt(null)} />}
+      {photoAt !== null && <PhotoViewer photos={shownPhotos} start={photoAt} onClose={() => setPhotoAt(null)} />}
       {video && <VideoPlayer video={video} onClose={() => setVideo(null)} />}
       {toast && (
         <div role="status" className="fixed bottom-6 left-1/2 z-[110] -translate-x-1/2 rounded-full bg-zinc-800 px-4 py-2 text-sm text-white">

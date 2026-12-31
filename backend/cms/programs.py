@@ -8,6 +8,9 @@ short card text, a full write-up and its photos and videos.
   and a small preview (600 px), so phones never download camera originals.
 - Videos go from the admin's browser straight to S3 through a signed link
   (as Natya TV does); the browser also sends a still picture for the grid.
+- Photos can be grouped in sections ("Chilanka Pooja", "On stage"); videos are
+  one list. Photos come out grouped: sections in their order, then the rest.
+- A video's still picture can also be one of the program's photos, or any image.
 - Deleting only hides. Nothing is removed from S3.
 """
 import logging
@@ -32,7 +35,7 @@ from courses.services.manual_recordings import UploadError, _bucket, _client, up
 from users.models import AdminAuditLog
 from users.permissions import IsSuperAdminOrAdmin
 
-from .models import Program, ProgramMedia
+from .models import Program, ProgramMedia, ProgramSection
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +55,8 @@ PHOTO_URL_SECONDS = 24 * 3600
 VIDEO_URL_SECONDS = 6 * 3600
 HOME_MAX = 10
 TITLE_MAX = 150
+SECTION_NAME_MAX = 80
+SECTIONS_MAX = 30
 
 
 # ---- files ------------------------------------------------------------------------
@@ -171,6 +176,7 @@ def media_data(m, request=None, *, admin=False):
         'width': m.width,
         'height': m.height,
         'caption': m.caption,
+        'section': m.section_id,
     }
     if admin:
         data['size'] = m.size
@@ -181,9 +187,17 @@ def media_data(m, request=None, *, admin=False):
 def program_detail(p, request=None, *, admin=False):
     data = program_card(p, request, admin=admin)
     data['description'] = p.description
-    media = [media_data(m, request, admin=admin) for m in p.media.filter(deleted_at__isnull=True).order_by('order', 'id')]
-    data['photos'] = [m for m in media if m['kind'] == ProgramMedia.Kind.PHOTO]
-    data['videos'] = [m for m in media if m['kind'] == ProgramMedia.Kind.VIDEO]
+    sections = list(p.sections.all())
+    place = {s.id: i for i, s in enumerate(sections)}
+    media = list(p.media.filter(deleted_at__isnull=True).order_by('order', 'id'))
+    photos = [m for m in media if m.kind == ProgramMedia.Kind.PHOTO]
+    # Grouped: each section's photos in turn (in their own order), then photos without one.
+    photos.sort(key=lambda m: place.get(m.section_id, len(sections)))
+    data['photos'] = [media_data(m, request, admin=admin) for m in photos]
+    data['videos'] = [media_data(m, request, admin=admin) for m in media if m.kind == ProgramMedia.Kind.VIDEO]
+    used = {m.section_id for m in photos}
+    # Visitors only see sections that have photos; admins see every one.
+    data['sections'] = [{'id': s.id, 'name': s.name} for s in sections if admin or s.id in used]
     return data
 
 
@@ -257,11 +271,25 @@ def _next_order(program):
     return 0 if last is None else last + 1
 
 
-def add_photo(program, upload, user, caption=''):
+def _section(program, value):
+    """The program's section with id `value`, None for no section. Raises UploadError if it isn't one."""
+    if value in (None, '', 'null', 'none', 0, '0'):
+        return None
+    try:
+        sid = int(value)
+    except (TypeError, ValueError):
+        sid = None
+    section = program.sections.filter(pk=sid).first() if sid else None
+    if section is None:
+        raise UploadError("That section is not part of this program. Please reload the page.")
+    return section
+
+
+def add_photo(program, upload, user, caption='', section=None):
     large, thumb, w, h = make_photo(upload)
     media = ProgramMedia(
         program=program, kind=ProgramMedia.Kind.PHOTO, width=w, height=h, size=len(large),
-        caption=(caption or '').strip()[:300], order=_next_order(program), created_by=user,
+        caption=(caption or '').strip()[:300], order=_next_order(program), created_by=user, section=section,
     )
     media.file.save(_new_name(program), ContentFile(large), save=False)
     media.thumb.save(_new_name(program, '_t'), ContentFile(thumb), save=False)
@@ -325,6 +353,31 @@ def set_poster(media, upload):
     media.width, media.height = w, h
     media.save(update_fields=['thumb', 'width', 'height'])
     return media
+
+
+def poster_from_photo(media, photo_id):
+    """Use one of the program's photos as the video's picture (its preview; nothing is copied)."""
+    photo = ProgramMedia.objects.filter(
+        pk=photo_id, program_id=media.program_id, kind=ProgramMedia.Kind.PHOTO, deleted_at__isnull=True,
+    ).first() if str(photo_id or '').isdigit() else None
+    if photo is None or not photo.thumb:
+        raise UploadError("Choose one of this program's photos.")
+    media.thumb.name = photo.thumb.name
+    media.width, media.height = photo.width, photo.height
+    media.save(update_fields=['thumb', 'width', 'height'])
+    return media
+
+
+def section_name(value, program, *, exclude=None):
+    name = ' '.join(str(value or '').split())[:SECTION_NAME_MAX]
+    if not name:
+        raise UploadError("Give the section a name.")
+    same = program.sections.filter(name__iexact=name)
+    if exclude is not None:
+        same = same.exclude(pk=exclude.pk)
+    if same.exists():
+        raise UploadError(f"There is already a section called \"{name}\".")
+    return name
 
 
 # ---- API --------------------------------------------------------------------------
@@ -435,7 +488,8 @@ class AdminProgramPhotoView(APIView):
         if not upload:
             return Response({'detail': "Choose a photo."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            media = add_photo(program, upload, request.user, request.data.get('caption', ''))
+            section = _section(program, request.data.get('section'))
+            media = add_photo(program, upload, request.user, request.data.get('caption', ''), section)
         except UploadError as exc:
             return _error(exc)
         return Response(media_data(media, request, admin=True), status=status.HTTP_201_CREATED)
@@ -508,19 +562,114 @@ class AdminProgramMediaView(APIView):
 
 
 class AdminProgramPosterView(APIView):
-    """POST multipart `poster`: the still picture shown for a video."""
+    """POST multipart `poster` (an image), or `photo` (the id of one of the program's photos):
+    the still picture shown for a video."""
     permission_classes = [IsSuperAdminOrAdmin]
 
     def post(self, request, pk, mid):
         media = _admin_media(pk, mid)
         upload = request.FILES.get('poster')
-        if media.kind != ProgramMedia.Kind.VIDEO or not upload:
+        photo = request.data.get('photo')
+        if media.kind != ProgramMedia.Kind.VIDEO or not (upload or photo):
             return Response({'detail': "Send a picture for a video."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            set_poster(media, upload)
+            if upload:
+                set_poster(media, upload)
+            else:
+                poster_from_photo(media, photo)
         except UploadError as exc:
             return _error(exc)
         return Response(media_data(media, request, admin=True))
+
+
+class AdminProgramSectionsView(APIView):
+    """POST {name}: a new photo section at the end. Answers with the whole program."""
+    permission_classes = [IsSuperAdminOrAdmin]
+
+    def post(self, request, pk):
+        program = _admin_program(pk)
+        if program.sections.count() >= SECTIONS_MAX:
+            return Response({'detail': f"A program can have up to {SECTIONS_MAX} sections."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            name = section_name(request.data.get('name'), program)
+        except UploadError as exc:
+            return _error(exc)
+        last = program.sections.order_by('-order').values_list('order', flat=True).first()
+        section = ProgramSection.objects.create(program=program, name=name, order=0 if last is None else last + 1)
+        _audit(request, 'PROGRAM_UPDATED', pk, f"Admin {request.user.username} added section \"{name}\" to program #{pk}",
+               {'section_id': section.id})
+        return Response(program_detail(_admin_program(pk), request, admin=True), status=status.HTTP_201_CREATED)
+
+
+class AdminProgramSectionView(APIView):
+    """PATCH {name} renames; DELETE removes the section (its photos stay, without a section)."""
+    permission_classes = [IsSuperAdminOrAdmin]
+
+    def _get(self, pk, sid):
+        program = _admin_program(pk)
+        section = program.sections.filter(pk=sid).first()
+        if section is None:
+            raise Http404
+        return program, section
+
+    def patch(self, request, pk, sid):
+        program, section = self._get(pk, sid)
+        try:
+            section.name = section_name(request.data.get('name'), program, exclude=section)
+        except UploadError as exc:
+            return _error(exc)
+        section.save(update_fields=['name'])
+        return Response(program_detail(_admin_program(pk), request, admin=True))
+
+    def delete(self, request, pk, sid):
+        _, section = self._get(pk, sid)
+        name = section.name
+        section.delete()  # photos keep existing; their section becomes empty
+        _audit(request, 'PROGRAM_UPDATED', pk, f"Admin {request.user.username} removed section \"{name}\" from program #{pk}",
+               {'section_id': sid, 'note': 'photos kept, now without a section'})
+        return Response(program_detail(_admin_program(pk), request, admin=True))
+
+
+class AdminProgramSectionOrderView(APIView):
+    """POST {ids: [...]} -- every section of the program, in the new order."""
+    permission_classes = [IsSuperAdminOrAdmin]
+
+    def post(self, request, pk):
+        program = _admin_program(pk)
+        current = {s.id: s for s in program.sections.all()}
+        try:
+            wanted = [int(i) for i in request.data.get('ids')]
+        except (TypeError, ValueError):
+            wanted = None
+        if not wanted or len(wanted) != len(current) or set(wanted) != set(current):
+            return Response({'detail': 'The list has changed. Please reload the page.'}, status=status.HTTP_400_BAD_REQUEST)
+        for place, sid in enumerate(wanted):
+            current[sid].order = place
+        ProgramSection.objects.bulk_update(current.values(), ['order'])
+        return Response(program_detail(_admin_program(pk), request, admin=True))
+
+
+class AdminProgramMoveToSectionView(APIView):
+    """POST {ids: [photo ids], section: id or null} -- put these photos in a section (or none)."""
+    permission_classes = [IsSuperAdminOrAdmin]
+
+    def post(self, request, pk):
+        program = _admin_program(pk)
+        try:
+            ids = [int(i) for i in request.data.get('ids')]
+        except (TypeError, ValueError):
+            ids = []
+        if not ids:
+            return Response({'detail': "Choose at least one photo."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            section = _section(program, request.data.get('section'))
+        except UploadError as exc:
+            return _error(exc)
+        photos = program.media.filter(pk__in=ids, kind=ProgramMedia.Kind.PHOTO, deleted_at__isnull=True)
+        if photos.count() != len(set(ids)):
+            return Response({'detail': 'The list has changed. Please reload the page.'}, status=status.HTTP_400_BAD_REQUEST)
+        photos.update(section=section)
+        return Response(program_detail(_admin_program(pk), request, admin=True))
 
 
 class AdminProgramReorderView(APIView):

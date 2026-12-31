@@ -90,4 +90,49 @@ describe("Admin program page", () => {
     fireEvent.dragEnd(screen.getByTestId("media-2"), { dataTransfer: transfer });
     expect(reorder).toHaveBeenCalledTimes(1);
   });
+
+  it("adds a section, moves ticked photos into it, and sets a video picture from a photo", async () => {
+    const ph = (id: number, section: number | null = null): api.ProgramMedia => ({
+      id, kind: "PHOTO", url: `https://m.test/${id}.jpg`, thumb_url: `https://m.test/${id}_t.jpg`, width: 800, height: 600,
+      caption: "", file_key: `programs/3/${id}.jpg`, section,
+    });
+    const video: api.ProgramMedia = { id: 40, kind: "VIDEO", url: "https://m.test/v.mp4", thumb_url: null, width: null, height: null, caption: "" };
+    const base = { ...PROGRAM, photos: [ph(1), ph(2), ph(3)], videos: [video], photo_count: 3, video_count: 1, sections: [] };
+    vi.spyOn(api, "fetchAdminProgram").mockResolvedValue(base);
+    const withSection = { ...base, sections: [{ id: 7, name: "Chilanka Pooja" }] };
+    const add = vi.spyOn(api, "addSection").mockResolvedValue(withSection);
+    const move = vi.spyOn(api, "moveToSection").mockResolvedValue({ ...withSection, photos: [ph(1, 7), ph(3, 7), ph(2)] });
+    const poster = vi.spyOn(api, "posterFromPhoto").mockResolvedValue({ ...video, thumb_url: "https://m.test/2_t.jpg" });
+
+    await act(async () => {
+      render(
+        <Suspense fallback={null}>
+          <AdminProgramPage params={Promise.resolve({ id: "3" })} />
+        </Suspense>,
+      );
+    });
+    await screen.findByText("Photos (3)");
+
+    fireEvent.change(screen.getByLabelText("New section name"), { target: { value: "Chilanka Pooja" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith(3, "Chilanka Pooja"));
+    expect(await screen.findByLabelText("Section for new photos")).toBeInTheDocument();
+
+    const ticks = screen.getAllByRole("button", { name: "Select photo" });
+    fireEvent.click(ticks[0]);
+    fireEvent.click(ticks[2]);
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Move selected photos to"), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(move).toHaveBeenCalledWith(3, [1, 3], 7));
+    expect(await screen.findByText("Chilanka Pooja (2)")).toBeInTheDocument();
+    expect(screen.getByText("No section (1)")).toBeInTheDocument();
+    expect(screen.queryByText("2 selected")).toBeNull();
+
+    expect(screen.getByText("No picture")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Choose the video picture" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use photo 3" }));
+    await waitFor(() => expect(poster).toHaveBeenCalledWith(3, 40, 2));
+    await waitFor(() => expect(screen.queryByText("No picture")).toBeNull());
+  });
 });
