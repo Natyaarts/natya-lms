@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Award, BookOpen, Check, CheckCircle2, ChevronRight, ArrowLeft, LogIn } from "lucide-react";
+import { firstMissingRequired } from "@/lib/onboardingFields";
 
 type Step = "TRACK" | "DETAILS";
 
@@ -135,21 +136,10 @@ export default function OnboardingPage() {
       return;
     }
 
-    const state = (formData.state || "").trim();
-    if (!state) {
-      setErrorMsg("State is required.");
-      return;
-    }
-
-    const district = (formData.district || "").trim();
-    if (!district) {
-      setErrorMsg("District is required.");
-      return;
-    }
-
-    const pincode = (formData.pincode || "").trim();
-    if (!pincode) {
-      setErrorMsg("Pincode is required.");
+    // Every other field follows Admin > Onboarding Fields: Required must be filled, Optional may be skipped.
+    const missing = firstMissingRequired(fields, formData);
+    if (missing) {
+      setErrorMsg(`${missing.label} is required.`);
       return;
     }
 

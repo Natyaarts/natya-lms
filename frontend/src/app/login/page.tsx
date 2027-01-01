@@ -6,6 +6,13 @@ import { motion } from "framer-motion";
 import CountrySelect from "@/components/CountrySelect";
 import { joinPhone } from "@/lib/phone";
 
+// Full page load on purpose (fresh cookies for the next page).
+function goTo(url: string) {
+  window.location.href = url;
+}
+
+type AccountChoice = { id: number; name: string; kind: "own" | "student" };
+
 export default function Login() {
   const [formData, setFormData] = useState({
     identifier: "",
@@ -24,6 +31,8 @@ export default function Login() {
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [devOtp, setDevOtp] = useState("");
+  // A parent number linked to more than one account: the accounts to choose from.
+  const [accounts, setAccounts] = useState<AccountChoice[] | null>(null);
   const RESEND_COOLDOWN_SECONDS = 30;
 
   useEffect(() => {
@@ -101,8 +110,12 @@ export default function Login() {
     }
   };
 
-  const handleVerifyOTP = async (e: any) => {
+  const handleVerifyOTP = (e: any) => {
     e.preventDefault();
+    verifyOTP();
+  };
+
+  const verifyOTP = async (accountId?: number) => {
     if (verifyLoading) return;
 
     setError("");
@@ -116,32 +129,42 @@ export default function Login() {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/users/verify-otp/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: finalIdentifier, otp: formData.otp }),
+        body: JSON.stringify({
+          identifier: finalIdentifier,
+          otp: formData.otp,
+          can_choose_account: true,
+          ...(accountId ? { account_id: accountId } : {}),
+        }),
         credentials: 'include'
       });
 
       const data = await res.json();
+      if (res.ok && data.choose_account) {
+        setAccounts(data.accounts || []);
+        setVerifyLoading(false);
+        return;
+      }
       if (res.ok) {
         // Fetch user details to determine redirect
         const userRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/auth/user/`, { credentials: 'include' });
         if (userRes.ok) {
           const userData = await userRes.json();
           if (userData.is_superuser || userData.is_teacher) {
-            window.location.href = "/admin";
+            goTo("/admin");
             return;
           }
           if (userData.is_onboarded === false) {
-            window.location.href = "/onboarding";
+            goTo("/onboarding");
             return;
           }
         }
         const searchParams = new URLSearchParams(window.location.search);
         const next = searchParams.get("next");
         if (next && next.startsWith("/")) {
-          window.location.href = next;
+          goTo(next);
           return;
         }
-        window.location.href = "/dashboard";
+        goTo("/dashboard");
       } else {
         setError(data.error || "Invalid OTP");
         setVerifyLoading(false);
@@ -242,6 +265,29 @@ export default function Login() {
               )}
             </motion.button>
           </form>
+        ) : accounts ? (
+          <div className="space-y-3" data-testid="account-choice">
+            <div className="text-sm text-zinc-400 mb-1">This number is linked to more than one account. Choose one:</div>
+            {accounts.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                disabled={verifyLoading}
+                onClick={() => verifyOTP(a.id)}
+                className="w-full text-left px-4 py-3 bg-zinc-900 border border-zinc-800 rounded-xl hover:border-[#facc15] transition-colors disabled:opacity-60"
+              >
+                <div className="text-white font-semibold">{a.name}</div>
+                <div className="text-xs text-zinc-500">{a.kind === "own" ? "Your own account" : "Student (parent login)"}</div>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => { setAccounts(null); setStep(1); setResendCooldown(0); setError(""); setFormData(prev => ({ ...prev, otp: "" })); }}
+              className="w-full py-2 text-zinc-400 hover:text-white text-sm transition-colors"
+            >
+              Use a different number
+            </button>
+          </div>
         ) : (
           <form onSubmit={handleVerifyOTP} className="space-y-4">
             <div>

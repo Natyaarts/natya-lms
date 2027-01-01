@@ -86,6 +86,30 @@ def _find_phone_account(identifier):
     return None, None
 
 
+PARENT_LOGIN_MAX_CHILDREN = 20
+
+
+def _parent_linked_students(identifier):
+    """
+    Students whose saved parent number is exactly this (normalized) phone number, so a
+    parent can log in to their child's account with their own number. Only ordinary,
+    active student accounts -- never staff, teachers, mentors or superusers.
+    """
+    if not identifier or '@' in identifier:
+        return []
+    return list(
+        User.objects.filter(
+            parent_phone=identifier, is_active=True, is_student=True,
+            is_staff=False, is_superuser=False, is_teacher=False, is_mentor=False,
+        ).order_by('id')[:PARENT_LOGIN_MAX_CHILDREN]
+    )
+
+
+def _account_choice(user, own):
+    name = f"{user.first_name} {user.last_name}".strip() or "Student"
+    return {"id": user.id, "name": name, "kind": "own" if own else "student"}
+
+
 def _is_reviewer_request(identifier: str) -> bool:
     """
     Check if reviewer access is enabled and identifier matches the configured reviewer phone number.
@@ -402,6 +426,41 @@ class VerifyOTPView(APIView):
                 otp_record.save(update_fields=['attempts'])
                 return Response({"error": "Invalid or expired OTP"}, status=status.HTTP_400_BAD_REQUEST)
 
+            # Which accounts this number opens: its own account (if any) plus every
+            # student who saved it as their parent's number.
+            own, conflict, choices = None, None, []
+            if '@' not in identifier:
+                own, conflict = _find_phone_account(identifier)
+                if conflict is None:
+                    children = [c for c in _parent_linked_students(identifier) if own is None or c.pk != own.pk]
+                    if children:
+                        choices = ([own] if own is not None else []) + children
+
+            chosen = None
+            if len(choices) == 1:
+                chosen = choices[0]  # a parent with one child and no account of their own
+            elif len(choices) > 1:
+                account_id = request.data.get('account_id')
+                if account_id not in (None, ''):
+                    chosen = next((c for c in choices if str(c.pk) == str(account_id)), None)
+                    if chosen is None:
+                        return Response({"error": "That account is not linked to this number."},
+                                        status=status.HTTP_400_BAD_REQUEST)
+                elif request.data.get('can_choose_account'):
+                    # The OTP stays unused: the app sends it again with the chosen account_id.
+                    return Response({
+                        "choose_account": True,
+                        "accounts": [_account_choice(c, own is not None and c.pk == own.pk) for c in choices],
+                    })
+                elif own is not None:
+                    chosen = own  # older app versions: the number's own account, as before
+                else:
+                    return Response(
+                        {"error": "This number is the parent number of more than one student. "
+                                  "Please update the Natya app to choose an account, or log in with the student's own number."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
             otp_record.is_verified = True
             otp_record.save(update_fields=['is_verified'])
 
@@ -409,10 +468,12 @@ class VerifyOTPView(APIView):
         if '@' in identifier:
             user, created = User.objects.get_or_create(email=identifier, defaults={'username': identifier.split('@')[0] + str(random.randint(1000, 9999))})
         else:
-            user, conflict = _find_phone_account(identifier)
             if conflict is not None:
                 return conflict
             created = False
+            user = chosen or own
+            if chosen is not None and chosen is not own:
+                logger.info("OTP login with a parent number ending in %s into student %s", identifier[-4:], chosen.pk)
             if user is None:
                 user, created = User.objects.get_or_create(phone_number=identifier, defaults={'username': identifier})
             
@@ -424,6 +485,7 @@ class VerifyOTPView(APIView):
             "user_id": user.id,
             "created": created,
             "is_onboarded": user.is_profile_complete,
+            "account_name": f"{user.first_name} {user.last_name}".strip(),
             "tokens": {
                 "access": str(refresh.access_token),
                 "refresh": str(refresh)
@@ -1858,6 +1920,21 @@ class SaveProfileView(APIView):
         email = data.get('email')
         if email and (not user.email or user.email.endswith('@example.com')):
             user.email = str(email).strip()
+
+        # Parent's mobile number (the onboarding "parent contact" field): saved as the
+        # student's parent_phone, which can also be used to log in to this account.
+        parent_raw = None
+        for key in ('parent_phone', 'parent_contact', 'parent_mobile', 'parent_number'):
+            if isinstance(data, dict) and key in data and str(data.get(key) or '').strip():
+                parent_raw = data.get(key)
+                break
+        if parent_raw is not None:
+            from .phone import normalize_phone
+            normalized_parent = normalize_phone(str(parent_raw), strict=True)
+            if not normalized_parent:
+                msg = "Enter the parent's mobile number with its country code, e.g. +91 98765 43210."
+                return Response({"error": msg, "parent_phone": [msg]}, status=status.HTTP_400_BAD_REQUEST)
+            user.parent_phone = normalized_parent
 
         # Handle location details
         if 'state' in data and data['state']:
