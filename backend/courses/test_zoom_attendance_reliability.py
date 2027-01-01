@@ -185,8 +185,10 @@ class EndToEndTests(_Base):
         a1, a2 = self.att(self.s1), self.att(self.s2)
         self.assertEqual((a1.status, a1.duration_minutes), (Attendance.Status.PRESENT, 58))
         self.assertEqual((a2.status, a2.duration_minutes), (Attendance.Status.ABSENT, 30))  # 50% < 75%
-        a3 = self.att(self.s3)  # on the roster, never joined: ABSENT once finalized
-        self.assertEqual((a3.status, a3.duration_minutes, a3.is_manual_override), (Attendance.Status.ABSENT, 0, False))
+        # s3 is on the roster and never identified. The guest below is still unidentified
+        # (it could be s3), so s3 is NOT VERIFIED (no record), not ABSENT.
+        self.assertIsNone(self.att(self.s3))
+        self.assertFalse(result["classification"]["absences_confirmed"])
         self.assertIsNone(Attendance.objects.filter(live_class=self.lc, student=self.teacher).first())
 
         # The guest is never matched by name; it waits in the review queue (webhook + report merged).
@@ -199,8 +201,9 @@ class EndToEndTests(_Base):
         from users.models import AdminAuditLog
         log = AdminAuditLog.objects.get(action="ZOOM_ATTENDANCE_FINALIZED", target_id=str(self.lc.id))
         self.assertEqual(
-            (log.metadata["present"], log.metadata["absent"], log.metadata["no_show_absent"], log.metadata["unmatched_rows"]),
-            (1, 2, 1, 1),
+            (log.metadata["present"], log.metadata["absent"], log.metadata["no_show_absent"], log.metadata["unmatched_rows"],
+             log.metadata["unidentified_joiners"], log.metadata["absences_confirmed"]),
+            (1, 1, 0, 1, 1, False),
         )
         self.assertNotIn("Priya", json.dumps(log.metadata))
 
@@ -485,15 +488,19 @@ class NoShowAbsentTests(_Base):
         self.assertEqual(result["classification"]["no_show_absent"], 0)
         self.assertIsNone(self.att(self.s3))
 
-    def test_linking_a_plain_link_joiner_later_corrects_an_automatic_absent(self):
+    def test_linking_a_plain_link_joiner_later_makes_them_present(self):
         self.report_rows.append(self.row(uid="9", name="Guest", join=self.at(0), leave=self.at(60)))
         self.reconcile()
-        self.assertEqual(self.att(self.s3).status, Attendance.Status.ABSENT)
+        # An unidentified joiner remains, so nobody without evidence is marked ABSENT yet.
+        self.assertIsNone(self.att(self.s3))
+        self.assertIsNone(self.att(self.s2))
         admin = User.objects.create_user(username="rel_admin2", password="x", is_staff=True)
         from courses.services.zoom_attendance import ZoomAttendanceService
         guest = UnmatchedZoomParticipant.objects.get(live_class=self.lc)
         ZoomAttendanceService.link_unmatched_participant(guest.id, self.s3.id, admin)
         self.assertEqual(self.att(self.s3).status, Attendance.Status.PRESENT)
+        # Every joiner is now identified: the remaining no-show is confirmed ABSENT.
+        self.assertEqual(self.att(self.s2).status, Attendance.Status.ABSENT)
 
     def test_catch_up_waits_for_the_period(self):
         from courses.tasks import zoom_attendance_catch_up_task

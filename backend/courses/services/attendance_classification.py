@@ -12,6 +12,11 @@ LiveClass.calculate_attendance_metrics):
              after the post-meeting Zoom report has been reconciled) and only
              once the class is no longer in progress. Mid-class webhooks never
              demote anyone, so a temporary disconnect cannot cause ABSENT.
+             A record with no attendance evidence at all (no Zoom session, no
+             admin-entered duration) becomes ABSENT only when the caller has
+             confirmed it (confirm_no_evidence: a complete report in which every
+             Zoom joiner was identified); otherwise it stays as it is and is
+             reported as NOT_VERIFIED (see attendance_outcome).
   * LATE     instead of PRESENT when the optional late rule is on
              (AttendanceConfiguration.late_after_minutes > 0) and the
              student's first Zoom join was more than that many minutes after
@@ -184,18 +189,22 @@ def attended_seconds(att, now=None):
     return att.calculate_total_duration_seconds(current_time=evidence_cutoff(att, now))
 
 
-def apply_automatic_attendance(att, *, final, now=None, save=False):
+def apply_automatic_attendance(att, *, final, now=None, save=False, confirm_no_evidence=False):
     """
     Recompute duration and apply the automatic status to one Attendance row.
 
     final=False  (webhooks / mid-class): may promote to PRESENT, never demotes.
     final=True   (after report reconciliation or manual linking): also sets
-                 ABSENT below threshold -- unless the class is still in progress.
+                 ABSENT below threshold -- unless the class is still in progress,
+                 and for a record without any evidence only if
+                 confirm_no_evidence=True. Otherwise the record is left as it is
+                 and the result says unverified=True.
 
     Mutates `att`; saves only the changed fields when save=True. Returns a
     dict describing the decision (for logs, API results and audit reports).
     """
     from courses.models import Attendance
+    from courses.services.attendance_outcome import has_attendance_evidence
 
     now = now or timezone.now()
     live_class = att.live_class
@@ -214,11 +223,19 @@ def apply_automatic_attendance(att, *, final, now=None, save=False):
 
     new_status = previous_status
     late = False
+    unverified = False
     # EXCUSED is an admin decision even without the manual flag: never changed automatically.
     if not att.is_manual_override and previous_status != Attendance.Status.EXCUSED:
         if metrics['suggested_status'] == Attendance.Status.PRESENT:
             late = is_late(att)
             new_status = Attendance.Status.LATE if late else Attendance.Status.PRESENT
+        elif not has_attendance_evidence(att):
+            if previous_status in (Attendance.Status.PRESENT, Attendance.Status.LATE):
+                pass  # a PRESENT/LATE is never overwritten without any evidence against it
+            elif not confirm_no_evidence:
+                unverified = True  # no evidence and absence not confirmed: never ABSENT (NOT_VERIFIED)
+            elif final_allowed:
+                new_status = Attendance.Status.ABSENT
         elif final_allowed:
             new_status = Attendance.Status.ABSENT
     if new_status != previous_status:
@@ -238,6 +255,7 @@ def apply_automatic_attendance(att, *, final, now=None, save=False):
         'late': late,
         'threshold': metrics['effective_threshold'],
         'final': final_allowed,
+        'unverified': unverified,
         'manual_status': bool(att.is_manual_override),
         'manual_duration': bool(att.is_duration_manual_override),
         'update_fields': update_fields,

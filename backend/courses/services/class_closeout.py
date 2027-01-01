@@ -20,7 +20,7 @@ from courses.models import Attendance, ClassCloseout, LiveBatchStudent, LiveClas
 
 DEADLINE_TZ = ZoneInfo("Asia/Kolkata")
 MIN_HOURS_TO_CLOSE = 2
-STATUSES = [s for s, _ in Attendance.Status.choices]
+STATUSES = list(Attendance.MANUAL_STATUSES)  # what a teacher can choose (never NOT_VERIFIED)
 REPORT_FIELDS = ("topics_covered", "student_engagement", "engagement_notes", "homework_instructions", "areas_of_improvement")
 ENGAGEMENTS = [s for s, _ in LiveClassReport.EngagementLevel.choices]
 

@@ -230,7 +230,9 @@ class Command(BaseCommand):
           f"skipped={e['skipped_rows']} out_of_window={e['report_rows_out_of_window']}")
         c = e.get("classification") or {}
         w(f"    final={c.get('final')} present={c.get('present')} absent={c.get('absent')} "
-          f"other={c.get('other')} changed={c.get('changed')} manual={c.get('manual')}")
+          f"not_verified={c.get('not_verified')} other={c.get('other')} changed={c.get('changed')} "
+          f"manual={c.get('manual')} unidentified_joiners={c.get('unidentified_joiners')} "
+          f"absences_confirmed={c.get('absences_confirmed')}")
         u = e["unmatched_pending_after"]
         w(f"    unmatched participants pending review: {u['count']} (total {u['total_seconds'] // 60} min)")
         w("    student_id  status_before -> status_after  minutes  pct     sessions  flags")

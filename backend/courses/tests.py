@@ -2819,7 +2819,7 @@ class Phase2AttendanceTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(res.data), 2)
 
-    def test_auto_populate_attendance_on_completion_and_get(self):
+    def test_attendance_get_shows_roster_as_not_verified_without_creating_records(self):
         # Create a new live class without manual attendance records
         lc = LiveClass.objects.create(
             course=self.course, batch=self.batch, instructor=self.teacher,
@@ -2829,15 +2829,16 @@ class Phase2AttendanceTests(APITestCase):
         )
         self.assertEqual(Attendance.objects.filter(live_class=lc).count(), 0)
 
-        # GET attendance by instructor auto-populates all batch students as ABSENT by default
+        # GET attendance by instructor lists batch students as NOT_VERIFIED without writing anything
+        # (opening an attendance screen must never create ABSENT records).
         self.client.force_authenticate(user=self.teacher)
         url = reverse('live-class-attendance', args=[lc.id])
         res = self.client.get(url)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(res.data), 2)
-        self.assertTrue(all(r['status'] == 'ABSENT' for r in res.data))
+        self.assertTrue(all(r['status'] == 'NOT_VERIFIED' for r in res.data))
         self.assertTrue(all(r['duration_minutes'] == 0 for r in res.data))
-        self.assertEqual(Attendance.objects.filter(live_class=lc).count(), 2)
+        self.assertEqual(Attendance.objects.filter(live_class=lc).count(), 0)
 
         # Serializer representation includes counts and average duration (0 when none present)
         detail_url = reverse('live-class-detail', args=[lc.id])

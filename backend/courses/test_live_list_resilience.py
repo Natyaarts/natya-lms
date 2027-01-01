@@ -51,7 +51,7 @@ class LiveClassListResilienceTests(APITestCase):
 
     def test_page_loads_and_classes_complete_when_attendance_fill_fails(self):
         self.client.force_authenticate(user=self.admin)
-        with patch.object(LiveClassViewSet, "_auto_populate_attendance", side_effect=RuntimeError("boom")):
+        with patch.object(LiveClassViewSet, "_refresh_open_attendance_durations", side_effect=RuntimeError("boom")):
             with self.assertLogs("courses.views", level="ERROR"):
                 res = self.client.get("/api/courses/live-classes/upcoming/")
 
@@ -107,10 +107,12 @@ class LiveClassListResilienceTests(APITestCase):
         self.finished_a.refresh_from_db()
         self.assertEqual(self.finished_a.status, LiveClass.ClassStatus.COMPLETED)
 
-    def test_normal_clean_up_still_fills_attendance(self):
+    def test_normal_clean_up_completes_classes_without_writing_absences(self):
+        # Finishing a class must not create ABSENT placeholders: a student without
+        # Zoom evidence is NOT_VERIFIED (shown, never stored as an absence).
         self.client.force_authenticate(user=self.admin)
         res = self.client.get("/api/courses/live-classes/today/")
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.finished_a.refresh_from_db()
         self.assertEqual(self.finished_a.status, LiveClass.ClassStatus.COMPLETED)
-        self.assertTrue(self.finished_a.attendance_records.filter(student=self.student).exists())
+        self.assertFalse(self.finished_a.attendance_records.filter(student=self.student, status="ABSENT").exists())

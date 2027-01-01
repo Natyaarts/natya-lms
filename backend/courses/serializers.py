@@ -996,7 +996,16 @@ class LiveClassSerializer(serializers.ModelSerializer):
                 batch_count = annotated_batch_count
             else:
                 batch_count = instance.batch.students.count() if instance.batch else 0
-            ret['attendance_total_count'] = total_recs if total_recs > 0 else batch_count
+            # Students without a record are NOT_VERIFIED, not missing: the total is
+            # the larger of the records and the eligible roster (attendance roster
+            # rules: active students, no teachers/mentors/staff/protected accounts).
+            # The eligible roster is a subset of the batch, so it is only computed
+            # when it could exceed the records.
+            eligible = 0
+            if not (instance.batch_id and total_recs >= batch_count):
+                from courses.services.attendance_outcome import display_roster
+                eligible = len(display_roster(instance))
+            ret['attendance_total_count'] = max(total_recs, eligible)
             ret['attendance_present_count'] = present_recs
             ret['attendance_avg_duration'] = round(total_duration / present_recs) if present_recs > 0 else 0
         except Exception:
@@ -1323,11 +1332,26 @@ class AttendanceSerializer(serializers.ModelSerializer):
         return self._get_metrics(obj)["attendance_percentage"]
 
     def get_suggested_status(self, obj):
-        return self._get_metrics(obj)["suggested_status"]
+        from courses.services.attendance_outcome import suggested_status
+        return suggested_status(obj, self._get_metrics(obj))
+
+    def to_representation(self, instance):
+        # `status` is the outcome to display (an unconfirmed legacy ABSENT is
+        # NOT_VERIFIED); `recorded_status` is the stored value, never changed here.
+        from courses.services.attendance_outcome import display_status
+        data = super().to_representation(instance)
+        data['recorded_status'] = instance.status
+        data['status'] = display_status(instance)
+        return data
 
     def get_student_name(self, obj):
         name = f"{obj.student.first_name} {obj.student.last_name}".strip()
         return name or obj.student.username
+
+    def validate_status(self, value):
+        if value not in Attendance.MANUAL_STATUSES:
+            raise serializers.ValidationError("Choose PRESENT, LATE, ABSENT or EXCUSED.")
+        return value
 
     def validate_student(self, value):
         live_class = self.context.get('live_class')

@@ -1129,7 +1129,8 @@ export default function LiveClassesPage() {
       }
       for (const s of roster) {
         if (!map[s.student]) {
-          map[s.student] = "ABSENT";
+          // No record yet: not verified. It is only saved once someone chooses a status.
+          map[s.student] = "NOT_VERIFIED";
           durMap[s.student] = 0;
         }
       }
@@ -1147,7 +1148,8 @@ export default function LiveClassesPage() {
         const dur = isManual ? manualDurationEdits[s.student] : (attendanceDurations[s.student] || 0);
         return {
           student: s.student,
-          status: attendanceRecords[s.student] || "ABSENT",
+          // NOT_VERIFIED (nothing chosen) is skipped by the server: it never becomes ABSENT.
+          status: attendanceRecords[s.student] || "NOT_VERIFIED",
           duration_minutes: Number(dur),
           is_duration_manual: isManual,
         };
@@ -3234,7 +3236,7 @@ export default function LiveClassesPage() {
               ) : (
                 <div className="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
                   {attendanceRoster.map((s: any) => {
-                    const currentStatus = attendanceRecords[s.student] || "ABSENT";
+                    const currentStatus = attendanceRecords[s.student] || "NOT_VERIFIED";
                     const liveStudent = (attendanceLiveData?.students || []).find(
                       (ls: any) => ls.student_id === s.student
                     );
@@ -3359,7 +3361,15 @@ export default function LiveClassesPage() {
                             </div>
 
                             {/* Status Buttons */}
-                            <div className="flex gap-1">
+                            <div className="flex gap-1 items-center">
+                              {currentStatus === "NOT_VERIFIED" && (
+                                <span
+                                  className="px-2 py-1 rounded-lg text-[10px] font-bold bg-zinc-800 text-zinc-300 border border-white/10"
+                                  title="No Zoom proof either way yet. Not an absence; choose a status to decide."
+                                >
+                                  Not verified
+                                </span>
+                              )}
                               {["PRESENT", "LATE", "ABSENT", "EXCUSED"].map((st) => (
                                 <button
                                   key={st}

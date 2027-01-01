@@ -883,8 +883,9 @@ class AttendanceConfiguration(models.Model):
         db_default=15,
         validators=[MaxValueValidator(1440)],
         help_text=(
-            "Minutes to wait after the Zoom meeting ended before attendance is finalized "
-            "(students with no verified Zoom attendance are then marked ABSENT)."
+            "Minutes to wait after the Zoom meeting ended before attendance is finalized. "
+            "Students with no Zoom attendance are marked ABSENT only when every Zoom joiner "
+            "has been identified; otherwise they stay NOT VERIFIED."
         ),
     )
     updated_at = models.DateTimeField(auto_now=True)
@@ -952,10 +953,16 @@ class Attendance(models.Model):
         ABSENT = "ABSENT", "Absent"
         LATE = "LATE", "Late"
         EXCUSED = "EXCUSED", "Excused"
+        # Not enough evidence to decide yet (e.g. a Zoom joiner not yet
+        # identified). Never counted as attended and never treated as absent.
+        NOT_VERIFIED = "NOT_VERIFIED", "Not verified"
+
+    # Statuses a teacher or admin can set by hand.
+    MANUAL_STATUSES = ("PRESENT", "LATE", "ABSENT", "EXCUSED")
 
     live_class = models.ForeignKey(LiveClass, related_name='attendance_records', on_delete=models.CASCADE, db_index=True)
     student = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='live_class_attendance', on_delete=models.CASCADE, db_index=True)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ABSENT)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.NOT_VERIFIED)
     duration_minutes = models.PositiveIntegerField(default=0, help_text="Total minutes the student was present in this session")
     joined_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp when student joined the session")
     left_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp when student left the session")

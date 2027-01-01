@@ -109,17 +109,22 @@ class ReportReconciliationClassificationTests(_Base):
     def test_below_threshold_becomes_absent_after_final_reconciliation(self):
         # A stale automatic PRESENT (not a manual decision) must be corrected.
         Attendance.objects.create(live_class=self.lc, student=self.s1, status=Attendance.Status.PRESENT)
-        # s2 has a placeholder row but no Zoom evidence at all.
-        Attendance.objects.create(live_class=self.lc, student=self.s2, status=Attendance.Status.ABSENT)
+        # s2 has an old automatic placeholder row but no Zoom evidence at all.
+        Attendance.objects.create(live_class=self.lc, student=self.s2, status=Attendance.Status.ABSENT,
+                                  notes="Did not attend the session")
 
         result = ZoomAttendanceService.apply_meeting_report(self.lc, [self.row(self.s1, 0, 30)])  # 50%
         s1, s2 = self.att(self.s1), self.att(self.s2)
-        self.assertEqual(s1.status, Attendance.Status.ABSENT)
+        self.assertEqual(s1.status, Attendance.Status.ABSENT)  # identified, below threshold
         self.assertEqual(s1.duration_minutes, 30)
-        self.assertEqual(s2.status, Attendance.Status.ABSENT)
-        self.assertEqual(s2.reconciliation_status, "RECONCILED")
+        # No evidence and no automation window (e.g. manual Sync of an older class):
+        # the placeholder is left as it is, not confirmed, and shown as NOT VERIFIED.
+        self.assertEqual((s2.status, s2.reconciliation_status), (Attendance.Status.ABSENT, "PENDING"))
+        from courses.services.attendance_outcome import display_status
+        self.assertEqual(display_status(s2), Attendance.Status.NOT_VERIFIED)
         self.assertEqual(result["classification"]["present"], 0)
-        self.assertEqual(result["classification"]["absent"], 2)
+        self.assertEqual(result["classification"]["absent"], 1)
+        self.assertEqual(result["classification"]["not_verified"], 1)
 
     def test_multiple_sessions_aggregated_without_overlap_double_count(self):
         # Two devices overlapping 15-30, plus a webhook session inside the same span.
@@ -260,11 +265,11 @@ class InProgressClassTests(_Base):
             "participant_uuid": "rec-1", "user_name": "S", "email": self.s1.email, key: _z(self.at(minute)), **kw}}}
         self.clock = self.at(1)
         ZoomRecordingService.handle_participant_webhook(payload("join_time", 0), "meeting.participant_joined")
-        self.assertEqual(self.att(self.s1).status, Attendance.Status.ABSENT)
+        self.assertEqual(self.att(self.s1).status, Attendance.Status.NOT_VERIFIED)  # not decided mid-class
         self.clock = self.at(2)
         ZoomRecordingService.handle_participant_webhook(payload("leave_time", 2, duration=120), "meeting.participant_left")
         att = self.att(self.s1)
-        self.assertEqual(att.status, Attendance.Status.ABSENT)
+        self.assertEqual(att.status, Attendance.Status.NOT_VERIFIED)  # 2 of 60 min, mid-class: not PRESENT, not decided
         self.assertEqual(att.duration_minutes, 2)
 
     def test_recording_service_does_not_match_by_username(self):
@@ -349,8 +354,16 @@ class ClassifierUnitTests(_Base):
         decision = apply_automatic_attendance(att, final=False)
         self.assertEqual(decision["status"], Attendance.Status.PRESENT)
         self.assertFalse(decision["changed"])
+        # No evidence against it: a PRESENT is never overwritten, even on a final pass.
+        decision = apply_automatic_attendance(att, final=True, confirm_no_evidence=True)
+        self.assertEqual(decision["status"], Attendance.Status.PRESENT)
+
+    def test_no_evidence_is_absent_only_when_confirmed(self):
+        att = Attendance.objects.create(live_class=self.lc, student=self.s1, status=Attendance.Status.NOT_VERIFIED)
         decision = apply_automatic_attendance(att, final=True)
-        self.assertEqual(decision["status"], Attendance.Status.ABSENT)
+        self.assertEqual((decision["status"], decision["unverified"]), (Attendance.Status.NOT_VERIFIED, True))
+        decision = apply_automatic_attendance(att, final=True, confirm_no_evidence=True)
+        self.assertEqual((decision["status"], decision["unverified"]), (Attendance.Status.ABSENT, False))
 
 
 class RecoveryCommandTests(_Base):
@@ -375,7 +388,7 @@ class RecoveryCommandTests(_Base):
         self.assertNotIn("ac_s1@example.com", out)  # IDs only, no personal data
         self.assertNotIn("Guest", out)
         att = self.att(self.s1)
-        self.assertEqual(att.status, Attendance.Status.ABSENT)
+        self.assertEqual(att.status, Attendance.Status.NOT_VERIFIED)  # the model default, unchanged
         self.assertFalse(att.sessions.exists())
         self.assertFalse(UnmatchedZoomParticipant.objects.exists())
 

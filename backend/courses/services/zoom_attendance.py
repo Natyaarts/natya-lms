@@ -491,7 +491,7 @@ class ZoomAttendanceService:
                     live_class=live_class,
                     student=student,
                     defaults={
-                        'status': Attendance.Status.ABSENT,
+                        'status': Attendance.Status.NOT_VERIFIED,
                         'first_joined_at': join_time,
                         'joined_at': join_time,
                         'is_currently_in_class': True,
@@ -587,7 +587,7 @@ class ZoomAttendanceService:
                 att, _ = Attendance.objects.get_or_create(
                     live_class=live_class,
                     student=student,
-                    defaults={'status': Attendance.Status.ABSENT}
+                    defaults={'status': Attendance.Status.NOT_VERIFIED}
                 )
                 att.last_left_at = leave_time
                 att.left_at = leave_time
@@ -820,6 +820,9 @@ class ZoomAttendanceService:
                     "late": classification.get("late", 0),
                     "no_show_absent": classification.get("no_show_absent", 0),
                     "absent": classification.get("absent", 0),
+                    "not_verified": classification.get("not_verified", 0),
+                    "unidentified_joiners": classification.get("unidentified_joiners", 0),
+                    "absences_confirmed": bool(classification.get("absences_confirmed")),
                     "other": classification.get("other", 0),
                     "changed": classification.get("changed", 0),
                     "manual": classification.get("manual", 0),
@@ -887,7 +890,7 @@ class ZoomAttendanceService:
                 att, _ = Attendance.objects.get_or_create(
                     live_class=live_class,
                     student=student,
-                    defaults={'status': Attendance.Status.ABSENT}
+                    defaults={'status': Attendance.Status.NOT_VERIFIED}
                 )
                 session_id = f"report:{live_class.id}:{student.id}:{p_uuid}:{int(join_time.timestamp())}"
                 AttendanceSession.objects.update_or_create(
@@ -1002,11 +1005,15 @@ class ZoomAttendanceService:
         the report has rows for this class, no run is still active and the
         configured waiting period after the meeting ended has passed.
 
-        A final pass also marks ABSENT every roster student with no attendance
-        row at all (never joined) -- only for classes inside the automation
-        window (ZOOM_ATTENDANCE_AUTOMATION_START), so historical classes are
-        never touched. Manual and EXCUSED rows are preserved. A final pass
-        stamps LiveClass.attendance_finalized_at.
+        Students with no attendance evidence (never identified in Zoom) are
+        marked ABSENT only when that is conclusive: a final pass, a class
+        inside the automation window (ZOOM_ATTENDANCE_AUTOMATION_START, so
+        historical classes are never touched) and no unidentified Zoom joiners
+        left for the class (any of them could be the student). Otherwise they
+        stay NOT_VERIFIED; once an admin links or ignores the last unidentified
+        joiner, confirm_no_shows_if_conclusive() completes the step. Manual and
+        EXCUSED rows are preserved. A final pass stamps
+        LiveClass.attendance_finalized_at.
         """
         from courses.services.attendance_automation import automatic_reconciliation_allowed
 
@@ -1015,10 +1022,13 @@ class ZoomAttendanceService:
         meeting_end_estimate(live_class, refresh=True)
         blocker = cls.finalization_blocker(live_class, now, complete, evidence_rows, report_rows, run_source)
         final = blocker is None
+        pending = cls.pending_unidentified_count(live_class)
+        conclusive = final and pending == 0 and automatic_reconciliation_allowed(live_class)
         counts = {"final": final, "not_final_reason": blocker, "present": 0, "late": 0, "absent": 0,
-                  "other": 0, "changed": 0, "manual": 0, "no_show_absent": 0}
+                  "not_verified": 0, "other": 0, "changed": 0, "manual": 0, "no_show_absent": 0,
+                  "unidentified_joiners": pending, "absences_confirmed": conclusive}
 
-        if final and automatic_reconciliation_allowed(live_class):
+        if conclusive:
             counts["no_show_absent"] = cls._mark_no_shows_absent(live_class, now)
 
         att_ids = list(Attendance.objects.filter(live_class=live_class).values_list('id', flat=True))
@@ -1028,9 +1038,10 @@ class ZoomAttendanceService:
                 if not att:
                     continue
                 att.live_class = live_class  # share the cached meeting-end estimate
-                decision = apply_automatic_attendance(att, final=final, now=now)
+                decision = apply_automatic_attendance(att, final=final, now=now, confirm_no_evidence=conclusive)
                 fields = list(decision['update_fields'])
-                if final:
+                # An unverified record is not stamped RECONCILED: nothing confirmed it.
+                if final and not decision['unverified']:
                     att.reconciliation_status = 'RECONCILED'
                     att.reconciled_at = now
                     fields += ['reconciliation_status', 'reconciled_at']
@@ -1041,7 +1052,9 @@ class ZoomAttendanceService:
                 counts["manual"] += 1
             if decision['changed']:
                 counts["changed"] += 1
-            if att.status == Attendance.Status.PRESENT:
+            if decision['unverified'] or att.status == Attendance.Status.NOT_VERIFIED:
+                counts["not_verified"] += 1
+            elif att.status == Attendance.Status.PRESENT:
                 counts["present"] += 1
             elif att.status == Attendance.Status.LATE:
                 counts["late"] += 1
@@ -1055,9 +1068,71 @@ class ZoomAttendanceService:
             live_class.save(update_fields=['attendance_finalized_at'])
         return counts
 
+    @staticmethod
+    def pending_unidentified_count(live_class):
+        """Zoom joiners of this class still waiting for an admin to link or ignore them."""
+        return UnmatchedZoomParticipant.objects.filter(
+            live_class=live_class, status=UnmatchedZoomParticipant.Status.PENDING
+        ).count()
+
+    @classmethod
+    def confirm_no_shows_if_conclusive(cls, live_class, now=None):
+        """
+        After an admin links or ignores Zoom joiners of an already finalized
+        class: once none is left unidentified, students with no attendance
+        evidence are confirmed ABSENT (roster students without a record get
+        one; evidence-less records that are not manual or EXCUSED become
+        ABSENT). Only for classes inside the automation window. Returns the
+        number of records created or changed (0 when not conclusive).
+        """
+        from courses.services.attendance_automation import automatic_reconciliation_allowed
+        from courses.services.attendance_outcome import has_attendance_evidence
+
+        now = now or timezone.now()
+        with transaction.atomic():
+            locked = LiveClass.objects.select_for_update().filter(pk=live_class.pk).first()
+            if (
+                not locked
+                or not locked.attendance_finalized_at
+                or not automatic_reconciliation_allowed(locked)
+                or cls.pending_unidentified_count(locked)
+            ):
+                return 0
+            changed = cls._mark_no_shows_absent(locked, now)
+            rows = (
+                Attendance.objects.select_for_update()
+                .filter(live_class=locked, is_manual_override=False)
+                .exclude(status__in=(Attendance.Status.PRESENT, Attendance.Status.LATE, Attendance.Status.EXCUSED))
+            )
+            for att in rows:
+                if has_attendance_evidence(att):
+                    continue  # already classified from its evidence by the threshold rule
+                if att.status == Attendance.Status.ABSENT and att.reconciliation_status == 'RECONCILED':
+                    continue
+                att.status = Attendance.Status.ABSENT
+                att.reconciliation_status = 'RECONCILED'
+                att.reconciled_at = now
+                att.save(update_fields=['status', 'reconciliation_status', 'reconciled_at'])
+                changed += 1
+        if changed:
+            from users.models import AdminAuditLog
+            AdminAuditLog.record(
+                actor=None,
+                action="ZOOM_ATTENDANCE_ABSENCES_CONFIRMED",
+                target_type="LiveClass",
+                target_id=str(live_class.pk),
+                description="No-shows confirmed ABSENT after every Zoom joiner was identified.",
+                metadata={"records": changed},
+            )
+        return changed
+
     @classmethod
     def _mark_no_shows_absent(cls, live_class, now):
-        """Creates ABSENT rows for roster students with no attendance row; existing rows are left alone."""
+        """
+        Creates ABSENT rows for roster students with no attendance row; existing
+        rows are left alone. Callers must have confirmed the absence is
+        conclusive (see finalize_attendance).
+        """
         existing = set(Attendance.objects.filter(live_class=live_class).values_list('student_id', flat=True))
         created = 0
         for student in class_roster(live_class):
@@ -1108,7 +1183,7 @@ class ZoomAttendanceService:
             if not att:
                 try:
                     with transaction.atomic():
-                        att = Attendance.objects.create(live_class=live_class, student=student, status=Attendance.Status.ABSENT)
+                        att = Attendance.objects.create(live_class=live_class, student=student, status=Attendance.Status.NOT_VERIFIED)
                 except IntegrityError:
                     att = Attendance.objects.filter(live_class=live_class, student=student).select_for_update().first()
 
@@ -1160,7 +1235,9 @@ class ZoomAttendanceService:
 
             unmatched.learned_identity = learned
             logger.info(f"[ZoomAttendance] Unmatched #{unmatched_id} linked to Student #{student_id} by admin #{admin_user.id} (identity={learned}).")
-            return att, unmatched
+        cls.confirm_no_shows_if_conclusive(live_class)
+        att.refresh_from_db()
+        return att, unmatched
 
     @classmethod
     def _same_participant_pending(cls, live_class, unmatched, account_id):
@@ -1194,4 +1271,5 @@ class ZoomAttendanceService:
                 unmatched.resolved_at = timezone.now()
                 unmatched.save(update_fields=['status', 'resolved_by', 'resolved_at', 'updated_at'])
             logger.info(f"[ZoomAttendance] Unmatched #{unmatched_id} ignored by admin #{admin_user.id}.")
-            return unmatched
+        cls.confirm_no_shows_if_conclusive(unmatched.live_class)
+        return unmatched

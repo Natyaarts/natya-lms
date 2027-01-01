@@ -706,32 +706,8 @@ class ZoomRecordingService:
                 live_class.status = LiveClass.ClassStatus.COMPLETED
             live_class.save(update_fields=['recording_url', 'recording_uploaded_at', 'status'])
 
-            # Automatically populate attendance for enrolled students who did not attend as ABSENT (0 min)
-            try:
-                from courses.models import Attendance, Enrollment
-                students = set()
-                if live_class.batch:
-                    for lbs in live_class.batch.students.select_related('student'):
-                        if lbs.student:
-                            students.add(lbs.student)
-                if not students and live_class.course:
-                    for enr in Enrollment.objects.filter(course=live_class.course).select_related('user'):
-                        if enr.user:
-                            students.add(enr.user)
-                instructor = live_class.instructor or (live_class.batch.instructor if live_class.batch else None)
-                for st in students:
-                    Attendance.objects.get_or_create(
-                        live_class=live_class,
-                        student=st,
-                        defaults={
-                            'status': Attendance.Status.ABSENT,
-                            'duration_minutes': 0,
-                            'notes': 'Automatically marked ABSENT on session completion',
-                            'marked_by': instructor
-                        }
-                    )
-            except Exception as att_err:
-                logger.warning(f"[ZoomRecording] Auto-attendance recording failed: {att_err}")
+            # No attendance records are created here: a student without Zoom
+            # evidence is NOT_VERIFIED, never ABSENT just because a recording exists.
 
             try:
                 from notifications.services import NotificationService

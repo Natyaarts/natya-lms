@@ -1886,48 +1886,32 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 )
         return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
-    def _auto_populate_attendance(self, live_class):
+    def _refresh_open_attendance_durations(self, live_class):
+        """
+        Only adjusts existing records: a student who joined and is PRESENT but
+        whose heartbeat paused (closed the tab) gets the elapsed time.
+
+        It never creates attendance records and never adds anyone to a batch:
+        opening a class list or an attendance screen, or a class ending, must
+        not mark anybody ABSENT. Roster students without a record are shown as
+        NOT_VERIFIED (attendance_outcome.virtual_record) without writing anything.
+        """
         if not live_class:
             return
-        from courses.models import Attendance, LiveBatchStudent, Enrollment
-        students = set()
-        instructor = live_class.instructor or (live_class.batch.instructor if live_class.batch else None)
-
-        if live_class.batch:
-            for lbs in live_class.batch.students.select_related('student'):
-                if lbs.student:
-                    students.add(lbs.student)
-
-        # If no students directly attached to batch, pull from course enrollments
-        if not students and live_class.course:
-            for enr in Enrollment.objects.filter(course=live_class.course).select_related('user'):
-                if enr.user:
-                    students.add(enr.user)
-                    if live_class.batch:
-                        try:
-                            LiveBatchStudent.objects.get_or_create(batch=live_class.batch, student=enr.user)
-                        except Exception:
-                            pass
-
-        for student in students:
-            att, created = Attendance.objects.get_or_create(
-                live_class=live_class,
-                student=student,
-                defaults={
-                    'status': Attendance.Status.ABSENT,
-                    'duration_minutes': 0,
-                    'notes': 'Did not attend the session',
-                    'marked_by': instructor
-                }
-            )
-            # If student joined earlier and was PRESENT, but closed browser tab so heartbeat paused:
-            if not created and att.status in (Attendance.Status.PRESENT, Attendance.Status.LATE) and not att.is_duration_manual_override:
-                if att.duration_minutes <= 1 and att.joined_at:
-                    now = timezone.now()
-                    planned_duration = live_class.duration_minutes or 60
-                    elapsed = int((now - att.joined_at).total_seconds() / 60)
-                    att.duration_minutes = min(max(elapsed, 1), planned_duration)
-                    att.save(update_fields=['duration_minutes'])
+        from courses.models import Attendance
+        open_rows = Attendance.objects.filter(
+            live_class=live_class,
+            status__in=(Attendance.Status.PRESENT, Attendance.Status.LATE),
+            is_duration_manual_override=False,
+            duration_minutes__lte=1,
+            joined_at__isnull=False,
+        )
+        for att in open_rows:
+            now = timezone.now()
+            planned_duration = live_class.duration_minutes or 60
+            elapsed = int((now - att.joined_at).total_seconds() / 60)
+            att.duration_minutes = min(max(elapsed, 1), planned_duration)
+            att.save(update_fields=['duration_minutes'])
 
     # The clean-up below runs inside a page request, so it stops starting new
     # classes after this many seconds; the rest are finished on the next load.
@@ -1936,8 +1920,8 @@ class LiveClassViewSet(viewsets.ModelViewSet):
     def _auto_complete_expired_classes(self):
         """
         Clean-up run before the list/today/upcoming/history pages load: marks
-        classes whose scheduled end has passed as COMPLETED, fills in their
-        attendance rows, and starts the Zoom attendance/recording follow-ups.
+        classes whose scheduled end has passed as COMPLETED, refreshes open
+        attendance durations (never creates ABSENT rows), and starts the Zoom attendance/recording follow-ups.
 
         Because it runs inside a page request, it must never fail or stall that
         page. Each class is handled on its own: an error in one class is logged
@@ -1985,9 +1969,9 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             #    per student, and an error here is rolled back and skipped.
             try:
                 with transaction.atomic():
-                    self._auto_populate_attendance(lc)
+                    self._refresh_open_attendance_durations(lc)
             except Exception:
-                logger.exception(f"[AutoCompleteClass] Could not fill attendance for LiveClass #{lc.id}; it is filled when its attendance view is opened.")
+                logger.exception(f"[AutoCompleteClass] Could not refresh attendance durations for LiveClass #{lc.id}.")
 
             # 3) Zoom follow-ups run in the background; starting them must not break the page either.
             try:
@@ -2415,7 +2399,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 )
             except Exception as comp_err:
                 logger.warning(f"[LiveClassViewSet.end] Could not finalize Zoom reservation for LC {live_class.id}: {comp_err}")
-        self._auto_populate_attendance(live_class)
+        self._refresh_open_attendance_durations(live_class)
         if live_class.meeting_provider == LiveClass.MeetingProvider.ZOOM and not live_class.recording_url:
             try:
                 from courses.services.recording import ZoomRecordingService
@@ -2762,12 +2746,20 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         is_manager = bool(user.is_superuser or user.is_staff or (live_class.batch and live_class.batch.instructor == user) or teaches_live_class(user, live_class))
 
         if request.method == 'GET':
+            from courses.services.attendance_outcome import roster_without_records, virtual_record
             if live_class.status == LiveClass.ClassStatus.COMPLETED or is_manager:
-                self._auto_populate_attendance(live_class)
-            qs = Attendance.objects.filter(live_class=live_class).select_related('student')
+                self._refresh_open_attendance_durations(live_class)
+            qs = Attendance.objects.filter(live_class=live_class).select_related('student').prefetch_related('sessions')
             if not is_manager:
                 qs = qs.filter(student=user)
-            return Response(AttendanceSerializer(qs, many=True).data)
+            data = list(AttendanceSerializer(qs, many=True).data)
+            # Roster students with no record are NOT_VERIFIED (read-only; nothing is created).
+            if is_manager or live_class.status == LiveClass.ClassStatus.COMPLETED:
+                missing = roster_without_records(live_class, [row['student'] for row in data])
+                if not is_manager:
+                    missing = [u for u in missing if u.pk == user.pk]
+                data += [virtual_record(live_class, u) for u in missing]
+            return Response(data)
 
         if not is_manager:
             return Response({"detail": "Only the instructor or admin can mark attendance."}, status=drf_status.HTTP_403_FORBIDDEN)
@@ -2775,6 +2767,10 @@ class LiveClassViewSet(viewsets.ModelViewSet):
         records = request.data if isinstance(request.data, list) else [request.data]
         results = []
         for rec in records:
+            # A record without a decision (no status, or NOT_VERIFIED) is never
+            # saved: a missing status must not become ABSENT.
+            if not isinstance(rec, dict) or rec.get('status') in (None, '', Attendance.Status.NOT_VERIFIED):
+                continue
             serializer = AttendanceSerializer(data=rec, context={'live_class': live_class})
             serializer.is_valid(raise_exception=True)
             student = serializer.validated_data['student']
@@ -2784,7 +2780,7 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             else:
                 is_duration_manual = bool(is_duration_manual_raw)
 
-            new_status = serializer.validated_data.get('status', Attendance.Status.ABSENT)
+            new_status = serializer.validated_data['status']
             notes = serializer.validated_data.get('notes', '')
 
             obj, created = Attendance.objects.get_or_create(
@@ -2833,11 +2829,15 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 status=drf_status.HTTP_403_FORBIDDEN
             )
 
-        self._auto_populate_attendance(live_class)
+        self._refresh_open_attendance_durations(live_class)
         now = timezone.now()
 
         from courses.models import Attendance, AttendanceSession, UnmatchedZoomParticipant
         from courses.services.attendance_classification import evidence_cutoff
+        from courses.services.attendance_outcome import (
+            display_status, roster_without_records, student_display_name,
+            suggested_status as outcome_suggested_status,
+        )
 
         qs = (
             Attendance.objects.filter(live_class=live_class)
@@ -2901,7 +2901,8 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 "student_name": full_name,
                 "student_code": student_code,
                 "phone_number": phone,
-                "status": att.status,
+                "status": display_status(att),
+                "recorded_status": att.status,
                 "is_currently_connected": has_active_session or att.is_currently_in_class,
                 "first_joined_at": att.first_joined_at.isoformat() if att.first_joined_at else (att.joined_at.isoformat() if att.joined_at else None),
                 "last_left_at": att.last_left_at.isoformat() if att.last_left_at else (att.left_at.isoformat() if att.left_at else None),
@@ -2915,8 +2916,36 @@ class LiveClassViewSet(viewsets.ModelViewSet):
                 "reconciliation_status": att.reconciliation_status,
                 "sessions": session_list,
                 "attendance_percentage": metrics["attendance_percentage"],
-                "suggested_status": metrics["suggested_status"],
+                "suggested_status": outcome_suggested_status(att, metrics),
             })
+
+        # Roster students with no record: NOT_VERIFIED, shown without creating anything.
+        zero_metrics = live_class.calculate_attendance_metrics(0)
+        for student in roster_without_records(live_class, [row["student_id"] for row in students_data]):
+            phone = getattr(student, 'phone_number', None) or getattr(student, 'phone', None) or student.username
+            students_data.append({
+                "student_id": student.id,
+                "student_name": student_display_name(student),
+                "student_code": getattr(student, 'student_code', None) or f"NATYA-{student.id:04d}",
+                "phone_number": phone,
+                "status": Attendance.Status.NOT_VERIFIED,
+                "recorded_status": None,
+                "is_currently_connected": False,
+                "first_joined_at": None,
+                "last_left_at": None,
+                "total_duration_seconds": 0,
+                "total_duration_minutes": 0,
+                "zoom_duration_minutes": 0,
+                "formatted_duration": "0m",
+                "reconnect_count": 0,
+                "is_manual_override": False,
+                "is_duration_manual_override": False,
+                "reconciliation_status": None,
+                "sessions": [],
+                "attendance_percentage": zero_metrics["attendance_percentage"],
+                "suggested_status": Attendance.Status.NOT_VERIFIED,
+            })
+        total_enrolled = len(students_data)
 
         unmatched_qs = UnmatchedZoomParticipant.objects.filter(
             live_class=live_class,
@@ -3589,7 +3618,8 @@ class LiveClassViewSet(viewsets.ModelViewSet):
             live_class=live_class,
             student=user,
             defaults={
-                'status': Attendance.Status.ABSENT,
+                # Tapping Join is not proof of attendance (and never an absence).
+                'status': Attendance.Status.NOT_VERIFIED,
                 'joined_at': now,
                 'first_joined_at': now,
                 'duration_minutes': 1,

@@ -11,6 +11,15 @@ import { requestStaffJoinUrl, openPendingTab, navigatePendingTab, closePendingTa
 import HistoricalRecordingsPanel from "@/components/admin/HistoricalRecordingsPanel";
 import { hasRecording, recordingAccessErrorMessage, recordingAccessPath } from "@/lib/liveRecordingAccess";
 import RequireSignIn from "@/components/auth/RequireSignIn";
+import { attendanceStatusLabel, attendanceStatusTone, isAttendedStatus, normalizeAttendanceStatus, type AttendanceTone } from "@/lib/attendanceStatus";
+
+const ATTENDANCE_TONE_STYLE: Record<AttendanceTone, string> = {
+  success: "bg-green-500/10 text-green-400 border border-green-500/20",
+  warning: "bg-yellow-500/10 text-yellow-400 border border-yellow-500/20",
+  danger: "bg-red-500/10 text-red-400 border border-red-500/20",
+  info: "bg-blue-500/10 text-blue-400 border border-blue-500/20",
+  neutral: "bg-zinc-800 text-zinc-300 border border-white/10",
+};
 
 // Phase 2: student-facing live classes -- upcoming/today/completed/
 // cancelled, a join button, and per-session attendance/recording access.
@@ -356,14 +365,13 @@ function LiveClasses() {
                     <span className={`px-2 py-0.5 text-[10px] font-bold rounded ${STATUS_STYLE[lc.status] || ""}`}>{STATUS_LABEL[lc.status] || lc.status}</span>
                     {tab === "completed" && attendanceById[lc.id] && (
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className={`px-2 py-0.5 text-[10px] font-bold rounded flex items-center gap-1 ${
-                          attendanceById[lc.id].status === "ABSENT"
-                            ? "bg-red-500/10 text-red-400 border border-red-500/20"
-                            : "bg-green-500/10 text-green-400 border border-green-500/20"
-                        }`}>
-                          <CheckCircle2 className="w-3 h-3" /> Attendance: {attendanceById[lc.id].status === "ABSENT" ? "Absent" : "Present"}
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded flex items-center gap-1 ${ATTENDANCE_TONE_STYLE[attendanceStatusTone(attendanceById[lc.id].status)]}`}
+                          title={normalizeAttendanceStatus(attendanceById[lc.id].status) === "NOT_VERIFIED" ? "Your attendance for this class has not been verified yet. This is not an absence." : undefined}
+                        >
+                          <CheckCircle2 className="w-3 h-3" /> Attendance: {attendanceStatusLabel(attendanceById[lc.id].status)}
                         </span>
-                        {attendanceById[lc.id].status !== "ABSENT" && (
+                        {isAttendedStatus(attendanceById[lc.id].status) && (
                           <span className="px-2 py-0.5 text-[10px] font-medium rounded bg-zinc-800 text-zinc-300 border border-white/10 flex items-center gap-1">
                             <Clock className="w-3 h-3 text-yellow-400" />
                             Attended: {attendanceById[lc.id].duration_minutes || 0} min

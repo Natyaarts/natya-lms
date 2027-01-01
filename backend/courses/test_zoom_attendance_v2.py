@@ -187,8 +187,8 @@ class ZoomAttendanceV2TestCase(TestCase):
         att = Attendance.objects.get(live_class=self.live_class, student=self.student_email)
         self.assertTrue(att.is_currently_in_class)
         self.assertIsNotNone(att.first_joined_at)
-        # Business rule check: status remains ABSENT until admin manually decides!
-        self.assertEqual(att.status, Attendance.Status.ABSENT)
+        # Business rule check: joining is not a decision -- NOT_VERIFIED (never ABSENT) until decided.
+        self.assertEqual(att.status, Attendance.Status.NOT_VERIFIED)
 
         session = AttendanceSession.objects.filter(attendance=att).first()
         self.assertIsNotNone(session)
@@ -840,8 +840,8 @@ class ZoomAttendanceV2TestCase(TestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
 
         att = Attendance.objects.get(live_class=self.live_class, student=self.student_phone)
-        # Status remains ABSENT (administrative authority), evidence is collected
-        self.assertEqual(att.status, Attendance.Status.ABSENT)
+        # Status stays NOT_VERIFIED (no decision, not an absence); evidence is collected
+        self.assertEqual(att.status, Attendance.Status.NOT_VERIFIED)
         self.assertTrue(att.is_currently_in_class)
         self.assertIsNotNone(att.joined_at)
 
