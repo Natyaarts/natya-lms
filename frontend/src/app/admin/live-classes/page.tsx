@@ -37,7 +37,8 @@ import {
   Settings,
   MoreHorizontal,
   AlertTriangle,
-  CloudDownload
+  CloudDownload,
+  ClipboardCheck
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import MonthCalendar from "@/components/live-classes/MonthCalendar";
@@ -53,6 +54,7 @@ import { groupBatchesByCourse } from "@/lib/batchGroups";
 import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import ClassHistoryFilterBar from "@/components/admin/ClassHistoryFilterBar";
 import ClassReportModal from "@/components/admin/ClassReportModal";
+import DailyCheckPanel from "@/components/admin/DailyCheckPanel";
 import {
   EMPTY_ADMIN_HISTORY_FILTERS,
   activeFilterCount,
@@ -148,7 +150,7 @@ const btnGhost = "px-4 py-2 text-zinc-400 hover:text-white text-sm";
 
 export default function LiveClassesPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [tab, setTab] = useState<"upcoming" | "history" | "cancelled" | "batches" | "settings">("upcoming");
+  const [tab, setTab] = useState<"upcoming" | "history" | "cancelled" | "batches" | "daily" | "settings">("upcoming");
 
   // ---- Attendance Settings state ----
   const [globalAttendanceConfig, setGlobalAttendanceConfig] = useState<{
@@ -226,6 +228,11 @@ export default function LiveClassesPage() {
     const current = () => seq === listSeq.current;
     setLoading(true);
     setError("");
+    if (tab === "daily") {
+      // The Daily Check panel loads its own data.
+      setLoading(false);
+      return;
+    }
     if (tab === "batches") {
       await fetchBatches();
       if (current()) setLoading(false);
@@ -1948,7 +1955,7 @@ export default function LiveClassesPage() {
       {/* Tabs and View Switcher */}
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <div className="flex gap-1.5 p-1 bg-[#0e0e12] border border-white/10 rounded-xl max-w-full overflow-x-auto shadow-inner">
-          {(["upcoming", "history", "cancelled", "batches", ...(isFullAdmin ? (["settings"] as const) : [])] as const).map((t) => (
+          {(["upcoming", "history", "cancelled", "batches", ...(isFullAdmin ? (["daily", "settings"] as const) : [])] as const).map((t) => (
             <button
               key={t}
               onClick={() => {
@@ -1964,10 +1971,12 @@ export default function LiveClassesPage() {
               }`}
             >
               {t === "settings" && <Sliders className="w-3.5 h-3.5" />}
-              {t === "batches" ? `Batches (${safeBatches.length})` : t === "settings" ? "Attendance Settings" : t === "upcoming" ? "Today & Upcoming" : t}
+              {t === "daily" && <ClipboardCheck className="w-3.5 h-3.5" />}
+              {t === "batches" ? `Batches (${safeBatches.length})` : t === "settings" ? "Attendance Settings" : t === "upcoming" ? "Today & Upcoming" : t === "daily" ? "Daily Check" : t}
             </button>
           ))}
         </div>
+        {tab !== "daily" && (
         <div className="flex items-center gap-2">
         {view === "list" && tab !== "settings" && !(tab === "history" && historySource === "historical") && (
           <button
@@ -1998,6 +2007,7 @@ export default function LiveClassesPage() {
           </button>
         </div>
         </div>
+        )}
       </div>
 
       {tab === "history" && (
@@ -2026,7 +2036,9 @@ export default function LiveClassesPage() {
         </div>
       )}
 
-      {tab === "history" && historySource === "historical" ? (
+      {tab === "daily" && isFullAdmin ? (
+        <DailyCheckPanel />
+      ) : tab === "history" && historySource === "historical" ? (
         <div className="bg-[#0e0e12] border border-white/10 rounded-2xl overflow-hidden shadow-xl">
           <HistoricalRecordingsPanel />
         </div>

@@ -6,6 +6,7 @@ from .historical_recording_views import (
     HistoricalRecordingSubtitleView,
 )
 from .lesson_question_views import LessonAnswerView, LessonCompleteView, LessonQuestionViewSet, LessonQuestionsView
+from .daily_check_views import AdminDailyCheckView
 from .closeout_views import (
     AdminCloseoutActionView,
     AdminCloseoutListView,
@@ -78,6 +79,7 @@ urlpatterns = [
     path('class-closeouts/<int:class_id>/', ClassCloseoutView.as_view(), name='class-closeout'),
     path('class-closeouts/<int:class_id>/not-held/', ClassNotHeldView.as_view(), name='class-closeout-not-held'),
     path('admin/class-closeouts/', AdminCloseoutListView.as_view(), name='admin-class-closeouts'),
+    path('admin/daily-check/', AdminDailyCheckView.as_view(), name='admin-daily-check'),
     path('admin/class-closeouts/<int:class_id>/<str:action>/', AdminCloseoutActionView.as_view(), name='admin-class-closeout-action'),
     path('admin/certificate-designs/<int:course_id>/', AdminCertificateDesignsView.as_view(), name='admin-certificate-design-delete'),
     path('admin/certificates/', AdminCertificateListView.as_view(), name='admin-certificates'),
