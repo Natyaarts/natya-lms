@@ -38,7 +38,7 @@ describe("DailyCheckPanel", () => {
     expect(within(table).getByText("Tara")).toBeTruthy();
 
     // Teacher filter from the By teacher table.
-    fireEvent.click(screen.getAllByText("Priji C")[0]);
+    fireEvent.click(within(screen.getByText("By teacher").parentElement!).getByText("Priji C"));
     table = screen.getByTestId("daily-classes");
     expect(within(table).queryByText("Tara")).toBeNull();
 
@@ -47,6 +47,22 @@ describe("DailyCheckPanel", () => {
     const students = screen.getByTestId("daily-students");
     expect(within(students).getByText("Bala")).toBeTruthy();
     expect(within(students).getByText("Group Batch #682")).toBeTruthy();
+  });
+
+  it("shows the chosen card's list right under the cards and scrolls to it", async () => {
+    fetchMock.mockImplementation(() => reply(DAY));
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 0; });
+    render(<DailyCheckPanel />);
+    fireEvent.click(await screen.findByTestId("daily-card-not_verified"));
+    expect(scroll).toHaveBeenCalled();
+    const details = screen.getByTestId("daily-details");
+    expect(within(details).getByText("Students not verified · Fri, 01 Jan", { exact: false })).toBeTruthy();
+    expect(within(details).getByText("Anu")).toBeTruthy();
+    // The list comes before the By teacher table.
+    const teacherHeading = screen.getByText("By teacher");
+    expect(details.compareDocumentPosition(teacherHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("loads another day from the 7-day strip", async () => {

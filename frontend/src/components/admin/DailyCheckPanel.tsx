@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Ban, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, FileText,
   HelpCircle, Loader2, RefreshCw, Search, UserX, Users, Video, XCircle,
@@ -78,6 +78,12 @@ export default function DailyCheckPanel() {
   const [teacher, setTeacher] = useState<number | null | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<number | null>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+
+  // Bring the list for the chosen card (or teacher) into view.
+  const showDetails = () => {
+    window.requestAnimationFrame(() => detailsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }));
+  };
 
   // Loads the day; callers set loading first (no state change inside the effect body).
   const load = useCallback((d: string) => {
@@ -195,7 +201,7 @@ export default function DailyCheckPanel() {
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
             {cards.map((c) => (
               <button key={c.key} type="button" data-testid={`daily-card-${c.key}`} aria-pressed={card === c.key}
-                onClick={() => { setCard(c.key); setOpen(null); }}
+                onClick={() => { setCard(c.key); setOpen(null); showDetails(); }}
                 className={`rounded-2xl border p-3.5 text-left transition-colors ${card === c.key ? "border-[#facc15] bg-[#facc15]/10" : "border-white/10 bg-[#0e0e12] hover:border-white/20"}`}>
                 <div className={`flex items-center gap-1.5 text-xs font-semibold ${c.alert ? "text-red-400" : "text-zinc-400"}`}>
                   {c.icon} {c.label}
@@ -206,50 +212,11 @@ export default function DailyCheckPanel() {
             ))}
           </div>
 
-          {/* By teacher */}
-          <div className="bg-[#0e0e12] border border-white/10 rounded-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-white/10 text-sm font-semibold text-white">By teacher</div>
-            <div className="overflow-x-auto max-h-72">
-              <table className="w-full text-sm">
-                <thead className="text-[11px] uppercase tracking-wide text-zinc-500">
-                  <tr>
-                    <th className="text-left px-4 py-2">Teacher</th>
-                    <th className="text-right px-3 py-2">Classes</th>
-                    <th className="text-right px-3 py-2">Finished</th>
-                    <th className="text-right px-3 py-2">Attendance not added</th>
-                    <th className="text-right px-4 py-2">Report not added</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.teachers.length === 0 && (
-                    <tr><td colSpan={5} className="px-4 py-4 text-zinc-500">No classes on this day.</td></tr>
-                  )}
-                  {data.teachers.map((t) => {
-                    const selected = teacher !== undefined && teacher === t.teacher_id;
-                    return (
-                      <tr key={t.teacher_id ?? 0} onClick={() => { setTeacher(selected ? undefined : t.teacher_id); setOpen(null); }}
-                        className={`border-t border-white/5 cursor-pointer ${selected ? "bg-[#facc15]/10" : "hover:bg-white/5"}`}>
-                        <td className="px-4 py-2 text-white">
-                          {t.name}
-                          {t.phone && <span className="text-zinc-500 text-xs ml-2">{t.phone}</span>}
-                        </td>
-                        <td className="px-3 py-2 text-right text-zinc-300">{t.classes}</td>
-                        <td className="px-3 py-2 text-right text-zinc-300">{t.finished}</td>
-                        <td className={`px-3 py-2 text-right ${t.attendance_missing ? "text-red-400 font-semibold" : "text-zinc-500"}`}>{t.attendance_missing}</td>
-                        <td className={`px-4 py-2 text-right ${t.report_missing ? "text-red-400 font-semibold" : "text-zinc-500"}`}>{t.report_missing}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
           {/* Details of the selected card */}
-          <div className="bg-[#0e0e12] border border-white/10 rounded-2xl overflow-hidden">
+          <div ref={detailsRef} data-testid="daily-details" className="scroll-mt-4 bg-[#0e0e12] border border-[#facc15]/40 rounded-2xl overflow-hidden">
             <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
               <div className="text-sm font-semibold text-white">
-                {current?.label} · {dayLabel(data.date)}
+                <span className="text-zinc-500 font-normal">Showing: </span>{current?.label} · {dayLabel(data.date)}
                 {teacherName && (
                   <button type="button" onClick={() => setTeacher(undefined)}
                     className="ml-2 px-2 py-0.5 rounded-md bg-[#facc15]/15 text-[#facc15] text-xs font-semibold">
@@ -333,6 +300,45 @@ export default function DailyCheckPanel() {
               </div>
             )}
           </div>
+          {/* By teacher */}
+          <div className="bg-[#0e0e12] border border-white/10 rounded-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-white/10 text-sm font-semibold text-white">By teacher</div>
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-sm">
+                <thead className="text-[11px] uppercase tracking-wide text-zinc-500">
+                  <tr>
+                    <th className="text-left px-4 py-2">Teacher</th>
+                    <th className="text-right px-3 py-2">Classes</th>
+                    <th className="text-right px-3 py-2">Finished</th>
+                    <th className="text-right px-3 py-2">Attendance not added</th>
+                    <th className="text-right px-4 py-2">Report not added</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.teachers.length === 0 && (
+                    <tr><td colSpan={5} className="px-4 py-4 text-zinc-500">No classes on this day.</td></tr>
+                  )}
+                  {data.teachers.map((t) => {
+                    const selected = teacher !== undefined && teacher === t.teacher_id;
+                    return (
+                      <tr key={t.teacher_id ?? 0} onClick={() => { setTeacher(selected ? undefined : t.teacher_id); setOpen(null); showDetails(); }}
+                        className={`border-t border-white/5 cursor-pointer ${selected ? "bg-[#facc15]/10" : "hover:bg-white/5"}`}>
+                        <td className="px-4 py-2 text-white">
+                          {t.name}
+                          {t.phone && <span className="text-zinc-500 text-xs ml-2">{t.phone}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right text-zinc-300">{t.classes}</td>
+                        <td className="px-3 py-2 text-right text-zinc-300">{t.finished}</td>
+                        <td className={`px-3 py-2 text-right ${t.attendance_missing ? "text-red-400 font-semibold" : "text-zinc-500"}`}>{t.attendance_missing}</td>
+                        <td className={`px-4 py-2 text-right ${t.report_missing ? "text-red-400 font-semibold" : "text-zinc-500"}`}>{t.report_missing}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
         </>
       )}
     </div>
