@@ -10,6 +10,7 @@ customer key (join token), an unambiguous enrolled-student email, and a stable
 Zoom account ID an admin explicitly linked before. Display names and device
 names are never used to identify anyone.
 """
+import datetime
 import re
 
 from django.conf import settings
@@ -48,6 +49,35 @@ def is_class_member(live_class, user):
     if live_class.course_id and live_class.course.enrollments.filter(user=user).exists():
         return True
     return False
+
+
+def class_end(live_class):
+    """When the class ends: its start plus its length (60 minutes when the length is missing)."""
+    if not live_class.scheduled_start:
+        return None
+    return live_class.scheduled_start + datetime.timedelta(minutes=live_class.duration_minutes or 60)
+
+
+# A student added to the batch up to this long after a class still appears on its
+# attendance lists (for example a trial student added just after the class to be marked).
+ROSTER_JOIN_GRACE = datetime.timedelta(days=1)
+
+
+def roster_cutoff(live_class):
+    """Latest batch join time that still puts a student on this class's attendance lists."""
+    end = class_end(live_class)
+    return end + ROSTER_JOIN_GRACE if end else None
+
+
+def joined_by_class_end(memberships, live_class):
+    """
+    Batch memberships (LiveBatchStudent rows) of students who were in the batch when the
+    class ended, allowing ROSTER_JOIN_GRACE. A student added to the batch later did not have
+    this class, so its attendance lists leave them out; their own attendance row, if any,
+    is still shown. Automatic ABSENT (class_roster) stays strict: no grace.
+    """
+    cutoff = roster_cutoff(live_class)
+    return memberships.filter(created_at__lte=cutoff) if cutoff else memberships
 
 
 def class_roster(live_class):

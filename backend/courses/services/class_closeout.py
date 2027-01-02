@@ -140,7 +140,8 @@ def roster(lc):
     rows = {a.student_id: a for a in Attendance.objects.filter(live_class=lc).select_related("student")}
     people = {}
     if lc.batch_id:
-        for lbs in LiveBatchStudent.objects.filter(batch_id=lc.batch_id).select_related("student"):
+        from courses.services.attendance_identity import joined_by_class_end
+        for lbs in joined_by_class_end(LiveBatchStudent.objects.filter(batch_id=lc.batch_id), lc).select_related("student"):
             if lbs.student:
                 people[lbs.student_id] = lbs.student
     for sid, a in rows.items():

@@ -55,6 +55,7 @@ import { mergeTodayAndUpcoming } from "@/lib/upcomingClasses";
 import ClassHistoryFilterBar from "@/components/admin/ClassHistoryFilterBar";
 import ClassReportModal from "@/components/admin/ClassReportModal";
 import DailyCheckPanel from "@/components/admin/DailyCheckPanel";
+import { batchOptionLabel, defaultBatchChoice, mainBatchFor, orderedBatchOptions } from "@/lib/scheduleBatch";
 import {
   EMPTY_ADMIN_HISTORY_FILTERS,
   activeFilterCount,
@@ -545,10 +546,8 @@ export default function LiveClassesPage() {
         : [],
     [allUsers, rosterStudents, isFullAdmin]
   );
-  const batchesForCourse = useMemo(
-    () => (Array.isArray(batches) ? batches : []).filter((b) => b && String(b.course) === String(form.courseId)),
-    [batches, form.courseId]
-  );
+  const batchesForCourse = useMemo(() => orderedBatchOptions(batches, form.courseId), [batches, form.courseId]);
+  const mainBatchId = useMemo(() => mainBatchFor(batches, form.courseId)?.id ?? null, [batches, form.courseId]);
 
   const safeBatches = Array.isArray(batches) ? batches : [];
 
@@ -667,6 +666,11 @@ export default function LiveClassesPage() {
     setScheduling(true);
     setScheduleError("");
     try {
+      if (form.batchChoice === "") {
+        setScheduleError("Select a batch for this class.");
+        setScheduling(false);
+        return;
+      }
       let batchId = form.batchChoice !== "new" ? form.batchChoice : null;
 
       if (!batchId) {
@@ -2728,7 +2732,7 @@ export default function LiveClassesPage() {
 
               <div>
                 <label className={labelCls}>Course</label>
-                <select required value={form.courseId} onChange={(e) => setForm((f) => ({ ...f, courseId: e.target.value, batchChoice: "new" }))} className={inputCls}>
+                <select required value={form.courseId} onChange={(e) => setForm((f) => ({ ...f, courseId: e.target.value, batchChoice: defaultBatchChoice(batches, e.target.value) }))} className={inputCls}>
                   <option value="" disabled>Select a course</option>
                   {courses.map((c: any) => (
                     <option key={c.id} value={c.id}>
@@ -2741,12 +2745,18 @@ export default function LiveClassesPage() {
               {form.courseId && (
                 <div>
                   <label className={labelCls}>Batch / Session Group</label>
-                  <select value={form.batchChoice} onChange={(e) => setForm((f) => ({ ...f, batchChoice: e.target.value }))} className={inputCls}>
-                    <option value="new">+ Create a new batch</option>
+                  <select required value={form.batchChoice} onChange={(e) => setForm((f) => ({ ...f, batchChoice: e.target.value }))} className={inputCls}>
+                    {form.batchChoice === "" && <option value="" disabled>Select a batch</option>}
                     {batchesForCourse.map((b: any) => (
-                      <option key={b.id} value={b.id}>{b.batch_type} -- {b.instructor_username} ({b.student_count} students)</option>
+                      <option key={b.id} value={String(b.id)}>{batchOptionLabel(b, mainBatchId)}</option>
                     ))}
+                    <option value="new">+ Create a new batch</option>
                   </select>
+                  {form.batchChoice === "new" && batchesForCourse.length > 0 && (
+                    <p className="mt-2 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs">
+                      This course already has {batchesForCourse.length === 1 ? "a batch" : `${batchesForCourse.length} batches`}. A new batch has only the students you tick below, and students see only the classes of their own batch. Create one only for a really separate group.
+                    </p>
+                  )}
                 </div>
               )}
 

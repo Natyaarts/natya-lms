@@ -84,18 +84,19 @@ def suggested_status(att, metrics):
 
 def display_roster(live_class):
     """
-    Students listed on attendance screens: the class's batch as it is now (the
-    course enrollments only when the class has no batch), active accounts,
-    teachers/staff/excluded accounts left out. Display only -- automatic
-    ABSENT uses the stricter attendance_identity.class_roster (membership when
-    the class ended).
+    Students listed on attendance screens: the class's batch students who had
+    joined it by the time the class ended, plus a one-day grace (the course enrollments only when the
+    class has no batch), active accounts, teachers/staff/excluded accounts left
+    out. Display only -- automatic ABSENT uses attendance_identity.class_roster.
     """
     from django.contrib.auth import get_user_model
     from courses.models import Enrollment, LiveBatchStudent
-    from courses.services.attendance_identity import excluded_user_reason
+    from courses.services.attendance_identity import excluded_user_reason, joined_by_class_end
 
     if live_class.batch_id:
-        ids = LiveBatchStudent.objects.filter(batch_id=live_class.batch_id).values_list("student_id", flat=True)
+        ids = joined_by_class_end(
+            LiveBatchStudent.objects.filter(batch_id=live_class.batch_id), live_class
+        ).values_list("student_id", flat=True)
     elif live_class.course_id:
         ids = Enrollment.objects.filter(course_id=live_class.course_id).values_list("user_id", flat=True)
     else:

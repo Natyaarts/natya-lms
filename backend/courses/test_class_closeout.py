@@ -32,6 +32,8 @@ class CloseoutTests(APITestCase):
         self.batch = LiveBatch.objects.create(course=self.course, instructor=self.teacher, batch_type=LiveBatch.BatchType.GROUP, max_participants=10)
         for s in (self.s1, self.s2):
             LiveBatchStudent.objects.create(batch=self.batch, student=s)
+        # The students joined the batch before the classes below.
+        LiveBatchStudent.objects.filter(batch=self.batch).update(created_at=timezone.now() - datetime.timedelta(days=30))
         self.lc = self._class(hours_ago=3)
 
     def _class(self, hours_ago, teacher=None, **kw):

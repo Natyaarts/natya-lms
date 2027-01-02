@@ -19,7 +19,7 @@ from django.contrib.auth import get_user_model
 from courses.models import (
     Attendance, CourseInstructor, Enrollment, LiveBatchStudent, LiveClass, LiveClassReport,
 )
-from courses.services.attendance_identity import excluded_user_reason
+from courses.services.attendance_identity import excluded_user_reason, roster_cutoff
 from courses.services.attendance_outcome import display_status
 
 DAY_TZ = ZoneInfo("Asia/Kolkata")
@@ -102,9 +102,11 @@ def _rosters(classes):
     User = get_user_model()
     batch_ids = {lc.batch_id for lc in classes if lc.batch_id}
     course_ids = {lc.course_id for lc in classes if not lc.batch_id and lc.course_id}
-    by_batch = defaultdict(set)
-    for b, s in LiveBatchStudent.objects.filter(batch_id__in=batch_ids).values_list("batch_id", "student_id"):
-        by_batch[b].add(s)
+    # batch id -> [(student id, joined at)]; each class keeps only students who had joined
+    # by its end (see roster_cutoff).
+    members = defaultdict(list)
+    for b, s, joined in LiveBatchStudent.objects.filter(batch_id__in=batch_ids).values_list("batch_id", "student_id", "created_at"):
+        members[b].append((s, joined))
     by_course = defaultdict(set)
     for c, u in Enrollment.objects.filter(course_id__in=course_ids).values_list("course_id", "user_id"):
         by_course[c].add(u)
@@ -113,7 +115,8 @@ def _rosters(classes):
         course_id__in={lc.course_id for lc in classes}
     ).values_list("course_id", "user_id"):
         staff_by_course[c].add(u)
-    wanted = set().union(*by_batch.values(), *by_course.values()) if (by_batch or by_course) else set()
+    batch_students = [{s for s, _ in rows} for rows in members.values()]
+    wanted = set().union(*batch_students, *by_course.values()) if (batch_students or by_course) else set()
     users = {u.pk: u for u in User.objects.filter(pk__in=wanted, is_active=True)}
     out = {}
     for lc in classes:
@@ -123,7 +126,11 @@ def _rosters(classes):
             staff |= {u.pk for u in lc.batch.substitute_teachers.all()}  # prefetched
         staff.discard(None)
         lc._teaching_staff_ids = staff  # read by excluded_user_reason
-        ids = by_batch.get(lc.batch_id, set()) if lc.batch_id else by_course.get(lc.course_id, set())
+        if lc.batch_id:
+            cutoff = roster_cutoff(lc)
+            ids = {s for s, joined in members.get(lc.batch_id, []) if cutoff is None or joined <= cutoff}
+        else:
+            ids = by_course.get(lc.course_id, set())
         out[lc.id] = sorted(
             (users[i] for i in ids if i in users and not excluded_user_reason(users[i], lc)),
             key=lambda u: _name(u).lower(),

@@ -32,6 +32,8 @@ class DailyCheckTests(TestCase):
         )
         for s in (self.s1, self.s2, self.gone, self.teacher):
             LiveBatchStudent.objects.create(batch=self.batch, student=s)
+        # The students joined the batch before the classes in these tests.
+        LiveBatchStudent.objects.filter(batch=self.batch).update(created_at=timezone.now() - datetime.timedelta(days=30))
         self.day = (timezone.now().astimezone(IST) - datetime.timedelta(days=2)).date()
 
     def at(self, hour, minute=0, day=None):
@@ -141,3 +143,22 @@ class DailyCheckTests(TestCase):
         self.assertEqual((week[-1]["finished"], week[-1]["attendance_missing"], week[-1]["report_missing"]), (1, 1, 1))
         self.assertEqual((week[-2]["finished"], week[-2]["attendance_missing"], week[-2]["report_missing"]), (1, 1, 0))
         self.assertEqual((week[-1]["complete"], week[-2]["complete"]), (0, 0))
+
+    def test_student_who_joined_after_the_class_is_not_listed(self):
+        lc = self.make_class(self.at(10))
+        late = User.objects.create_user(username="dc_late", password="x", first_name="Late")
+        m = LiveBatchStudent.objects.create(batch=self.batch, student=late)
+        # Added three days after the class: not on its list.
+        LiveBatchStudent.objects.filter(pk=m.pk).update(created_at=self.at(11) + datetime.timedelta(days=3))
+        names = [st["name"] for st in self.check()["classes"][0]["students"]]
+        self.assertEqual(names, ["Anu", "Bala"])
+        # Added a few hours after the class (inside the one-day grace): still listed.
+        LiveBatchStudent.objects.filter(pk=m.pk).update(created_at=self.at(14))
+        names = [st["name"] for st in self.check()["classes"][0]["students"]]
+        self.assertEqual(names, ["Anu", "Bala", "Late"])
+        # Added later but with an attendance row: still shown.
+        LiveBatchStudent.objects.filter(pk=m.pk).update(created_at=self.at(11) + datetime.timedelta(days=3))
+        Attendance.objects.create(live_class=lc, student=late, status=Attendance.Status.PRESENT, duration_minutes=50, is_manual_override=True)
+        names = [st["name"] for st in self.check()["classes"][0]["students"]]
+        self.assertIn("Late", names)
+
