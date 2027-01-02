@@ -29,7 +29,7 @@ describe("DailyCheckPanel", () => {
 
     // Opening a class shows its students.
     fireEvent.click(screen.getByTestId("daily-class-10"));
-    expect(within(screen.getByTestId("daily-class-students-10")).getByText("+919800000001")).toBeTruthy();
+    expect(within(screen.getByTestId("daily-class-students-10")).getByText("+91 98000 00001")).toBeTruthy();
 
     // Report card: both finished classes.
     fireEvent.click(screen.getByTestId("daily-card-report"));
@@ -38,7 +38,7 @@ describe("DailyCheckPanel", () => {
     expect(within(table).getByText("Tara")).toBeTruthy();
 
     // Teacher filter from the By teacher table.
-    fireEvent.click(within(screen.getByText("By teacher").parentElement!).getByText("Priji C"));
+    fireEvent.click(within(screen.getByTestId("daily-teachers")).getByText("Priji C"));
     table = screen.getByTestId("daily-classes");
     expect(within(table).queryByText("Tara")).toBeNull();
 
@@ -46,7 +46,7 @@ describe("DailyCheckPanel", () => {
     fireEvent.click(screen.getByTestId("daily-card-absent"));
     const students = screen.getByTestId("daily-students");
     expect(within(students).getByText("Bala")).toBeTruthy();
-    expect(within(students).getByText("Group Batch #682")).toBeTruthy();
+    expect(within(students).getByText(/Group Batch #682/)).toBeTruthy();
   });
 
   it("shows the chosen card's list right under the cards and scrolls to it", async () => {
@@ -58,10 +58,11 @@ describe("DailyCheckPanel", () => {
     fireEvent.click(await screen.findByTestId("daily-card-not_verified"));
     expect(scroll).toHaveBeenCalled();
     const details = screen.getByTestId("daily-details");
-    expect(within(details).getByText("Students not verified · Fri, 01 Jan", { exact: false })).toBeTruthy();
+    expect(within(details).getByRole("heading").textContent).toContain("Not verified");
+    expect(within(details).getByText("1 student")).toBeTruthy();
     expect(within(details).getByText("Anu")).toBeTruthy();
     // The list comes before the By teacher table.
-    const teacherHeading = screen.getByText("By teacher");
+    const teacherHeading = screen.getByTestId("daily-teachers");
     expect(details.compareDocumentPosition(teacherHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

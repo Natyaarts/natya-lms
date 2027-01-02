@@ -236,6 +236,8 @@ def build_day(day, now):
                 summary["report_missing"] += 1
             if not item["has_recording"]:
                 summary["recording_missing"] += 1
+            if attendance_added and item["report_added"]:
+                summary["complete"] += 1
         key = item["teacher_id"] or 0
         t = teachers.setdefault(key, {
             "teacher_id": item["teacher_id"], "name": item["teacher_name"] or "No teacher",
@@ -254,7 +256,7 @@ def build_day(day, now):
         key=lambda t: (-(t["attendance_missing"] + t["report_missing"]), t["name"].lower()),
     )
     keys = (
-        "classes", "finished", "live", "upcoming", "cancelled", "not_held", "excused",
+        "classes", "finished", "complete", "live", "upcoming", "cancelled", "not_held", "excused",
         "attendance_missing", "report_missing", "recording_missing",
         "students", "students_present", "students_absent", "students_not_verified", "students_excused",
     )
@@ -285,7 +287,7 @@ def build_week(last_day, now):
     )
     reported = set(LiveClassReport.objects.filter(live_class_id__in=ids).values_list("live_class_id", flat=True))
     days = {
-        (first + timedelta(days=i)).isoformat(): {"classes": 0, "finished": 0, "attendance_missing": 0, "report_missing": 0}
+        (first + timedelta(days=i)).isoformat(): {"classes": 0, "finished": 0, "complete": 0, "attendance_missing": 0, "report_missing": 0}
         for i in range(WEEK_DAYS)
     }
     for lc in classes:
@@ -301,8 +303,11 @@ def build_week(last_day, now):
         d["finished"] += 1
         closeout = getattr(lc, "closeout", None)
         closed = bool(closeout and closeout.closed_at and not closeout.not_held)
-        if lc.id not in manual and not closed:
+        has_att = lc.id in manual or closed
+        if not has_att:
             d["attendance_missing"] += 1
         if lc.id not in reported:
             d["report_missing"] += 1
+        if has_att and lc.id in reported:
+            d["complete"] += 1
     return [{"date": k, **v} for k, v in days.items()]

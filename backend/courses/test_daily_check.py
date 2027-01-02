@@ -96,7 +96,7 @@ class DailyCheckTests(TestCase):
         LiveClassReport.objects.create(live_class=lc, teacher=self.teacher, topics_covered="Adavus")
         data = self.check()
         s = data["summary"]
-        self.assertEqual((s["attendance_missing"], s["report_missing"]), (0, 0))
+        self.assertEqual((s["attendance_missing"], s["report_missing"], s["complete"]), (0, 0, 1))
         self.assertEqual((s["students_present"], s["students_absent"], s["students_not_verified"]), (1, 1, 0))
         row = data["classes"][0]
         self.assertTrue(row["attendance_added"])
@@ -140,3 +140,4 @@ class DailyCheckTests(TestCase):
         self.assertEqual(week[-1]["date"], self.day.isoformat())
         self.assertEqual((week[-1]["finished"], week[-1]["attendance_missing"], week[-1]["report_missing"]), (1, 1, 1))
         self.assertEqual((week[-2]["finished"], week[-2]["attendance_missing"], week[-2]["report_missing"]), (1, 1, 0))
+        self.assertEqual((week[-1]["complete"], week[-2]["complete"]), (0, 0))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classCsv, classesForCard, istTime, shiftDate, studentCsv, studentsForCard } from "./dailyCheck";
+import { classCsv, classesForCard, formatPhone, istTime, plural, shiftDate, studentCsv, studentsForCard } from "./dailyCheck";
 import { DAY } from "./dailyCheck.fixture";
 
 describe("dailyCheck", () => {
@@ -34,5 +34,13 @@ describe("dailyCheck", () => {
     expect(csv.split("\n")[1]).toContain("Tara,Bharatanatyam L1,Group Batch #248,Thara K");
     expect(csv.split("\n")[1]).toContain("Not added");
     expect(studentCsv("2027-01-01", studentsForCard(DAY, "absent")).split("\n")[1]).toContain("Bala,,Absent");
+  });
+
+  it("formats Indian phone numbers and counts", () => {
+    expect(formatPhone("+919961237152")).toBe("+91 99612 37152");
+    expect(formatPhone("+353871234567")).toBe("+353871234567");
+    expect(formatPhone("")).toBe("");
+    expect(plural(1, "student")).toBe("1 student");
+    expect(plural(3, "class", "classes")).toBe("3 classes");
   });
 });

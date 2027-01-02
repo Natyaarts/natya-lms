@@ -60,6 +60,7 @@ export interface DailyWeekDay {
   date: string;
   classes: number;
   finished: number;
+  complete?: number;
   attendance_missing: number;
   report_missing: number;
 }
@@ -67,6 +68,7 @@ export interface DailyWeekDay {
 export interface DailySummary {
   classes: number;
   finished: number;
+  complete?: number;
   live: number;
   upcoming: number;
   cancelled: number;
@@ -247,4 +249,15 @@ export function studentCsv(date: string, rows: StudentRow[]): string {
       r.minutes, r.cls.title, r.cls.course_title, r.cls.batch_label, r.cls.teacher_name, r.cls.teacher_phone,
     ]),
   ]);
+}
+
+// "+919961237152" -> "+91 99612 37152"; other numbers are left as they are.
+export function formatPhone(raw: string | null | undefined): string {
+  const p = (raw || "").replace(/\s+/g, "");
+  const m = /^\+91(\d{5})(\d{5})$/.exec(p);
+  return m ? `+91 ${m[1]} ${m[2]}` : (raw || "").trim();
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
